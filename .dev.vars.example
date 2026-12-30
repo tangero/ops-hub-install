@@ -1,0 +1,2 @@
+# Vzor pro tlačítko Deploy to Cloudflare. Skutečný klíč sem nepiš, patří do formuláře nebo do .dev.vars.
+WRITE_TOKEN=""

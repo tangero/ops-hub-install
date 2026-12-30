@@ -1,0 +1,45 @@
+name: Hlídání zranitelností
+
+# Každé ráno přečte hlášení Dependabotu z repozitářů, které máš ve weby.yml, roztřídí je a výsledek uloží do state/summary.json.
+# Hub přečte výsledek. Síťovou zkoušku zámků uživatel povolí pro vybrané repozitáře.
+on:
+  schedule:
+    - cron: "17 5 * * *"  # 6:17 v zimě, 7:17 v létě, před ranním souhrnem hubu
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hlidani
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml==6.0.2
+      - name: Hlídání
+        env:
+          GH_TOKEN: ${{ secrets.SW_GH_TOKEN }}
+          OVERIT_ZAMKY: ${{ vars.OVERIT_ZAMKY }}
+        run: python scripts/watch.py --mode daily --no-llm --no-email --only-inventory
+      - name: Uložit výsledek
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- state/seen.json state/summary.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Stav zranitelností $(date -u +%F)"
+            gh auth setup-git --hostname github.com
+            git push origin "HEAD:$GITHUB_REF"
+          fi

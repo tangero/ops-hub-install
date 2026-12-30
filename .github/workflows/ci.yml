@@ -1,0 +1,36 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: hashFiles('bezpecnost/scripts/watch.py') != ''
+        with:
+          python-version: "3.12"
+      - name: Příprava zkoušky přibaleného hlídače
+        if: hashFiles('bezpecnost/scripts/watch.py') != ''
+        run: |
+          python -m pip install pyyaml==6.0.2
+          echo "OPS_HLIDAC=bezpecnost" >> "$GITHUB_ENV"
+      - run: npm test
+      - run: npm run test:obnova
+      - run: npm run test:ui
+      - run: npm run test:weby
+      - name: Zkouška šablony oprav v Dockeru
+        run: |
+          directory=opravy
+          if [ -f instalace/opravy/zkouska.mjs ]; then directory=instalace/opravy; fi
+          node "$directory/zkouska.mjs" --docker

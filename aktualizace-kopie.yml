@@ -1,0 +1,22 @@
+# Pro hub nainstalovaný tlačítkem Deploy to Cloudflare. Vlož do svého repozitáře
+# jako .github/workflows/aktualizace.yml, Cloudflare tam soubory workflow zapsat nesmí.
+name: Nová verze ops-hubu
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency: aktualizace
+jobs:
+  nabidnout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 22 }
+      - run: node scripts/aktualizace-kopie.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

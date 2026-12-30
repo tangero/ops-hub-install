@@ -1,0 +1,7 @@
+{
+  "account": "00000000000000000000000000000000",
+  "meters": { "requests": { "day": 100000, "floor": 1000 } },
+  "workers": [{ "project": "demo", "name": "demo-app", "crons": ["15 7 * * *"], "resultCheck": "web.health" }],
+  "access": true,
+  "zones": [{ "project": "demo", "id": "11111111111111111111111111111111", "host": "example.org", "dns": true, "certificates": true, "bots": true }]
+}

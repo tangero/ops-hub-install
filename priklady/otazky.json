@@ -1,0 +1,22 @@
+{
+  "pravidla": [
+    {
+      "ghsa": "GHSA-2345-6789-9876",
+      "knihovna": "demo-lib",
+      "otisk": "286c4098a087d77066de75710a14e3c8679e2e19c02deb50307bd079a57f6713",
+      "podminky": [
+        {
+          "mimo_kod": false,
+          "text": "Web nabízí sdílení obrázků.",
+          "vychozi": false
+        },
+        {
+          "mimo_kod": true,
+          "text": "Správce povolil sdílení také hostům.",
+          "vychozi": true
+        }
+      ]
+    }
+  ],
+  "schema": "ops-hub/otazky@1"
+}

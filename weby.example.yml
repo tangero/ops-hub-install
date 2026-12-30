@@ -1,0 +1,15 @@
+# Weby, které má hub hlídat. Po změně spusť: npm run vydat
+weby:
+  # Stačí doména.
+  - name: example.com
+
+  # Všechna ostatní pole jsou nepovinná.
+  - name: Můj obchod
+    id: obchod                                   # krátké jméno bez diakritiky, později ho neměň
+    url: https://shop.example.com/               # povinné, když name není doména
+    health_url: https://shop.example.com/health  # JSON s polem status: ok | warn | fail
+    admin_url: https://shop.example.com/admin/   # odkaz do administrace
+    # repo: muj-obchod                           # repozitář na GitHubu, pro hlídání zranitelností
+    # gsc_property: sc-domain:example.com        # přesně jako v Search Console
+    # ga4_property: 123456789                    # číslo property v Google Analytics, ne G-…
+    # matomo_site_id: 7                          # nebo číslo webu v Matomu, ne obojí

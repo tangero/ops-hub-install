@@ -1,0 +1,89 @@
+import type { MetricValue } from "./bots";
+
+export interface Env {
+  DB: D1Database;
+  ASSETS?: Fetcher;
+  /** Registr a security-watch na GitHubu. Instalace se seznamem ve weby.yml je nemá. */
+  REGISTRY_REPO?: string;
+  REGISTRY_PATH?: string;
+  READ_TOKEN?: string;
+  WRITE_TOKEN?: string; // samostatný klíč jen pro správu nálezů ve vlastní D1
+  ACCESS_WRITERS?: string; // výslovný seznam účtů vlastníků
+  MCP_TOKEN?: string;
+  CF_USAGE_TOKEN?: string;
+  CF_CONFIG?: string;
+  AMBERSIGHT_ACCOUNT?: string;
+  AMBERSIGHT_URL?: string;
+  AMBERSIGHT_TOKEN?: string;
+  GSC_ENABLED?: string;
+  DOMAINS_ENABLED?: string;
+  GITHUB_BILLING_ACCOUNT?: string;
+  GITHUB_BILLING_TOKEN?: string;
+  GITHUB_BUDGET_USD?: string;
+  RAILWAY_WORKSPACE?: string;
+  RAILWAY_VIEW_TOKEN?: string;
+  RAILWAY_BUDGET_USD?: string;
+  GITHUB_OWNER?: string;
+  GITHUB_DEFINITIONS_TOKEN?: string;
+  GITHUB_DEFINITIONS_REPOS?: string;
+  SLACK_WEBHOOK?: string;
+  DISCORD_WEBHOOK?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
+  GITHUB_TOKEN?: string;
+  HEARTBEAT_URL?: string;
+  MATOMO_URL?: string;
+  MATOMO_TOKEN?: string; // jen pro čtení; bez něj konektor matomo neběží
+  CF_ANALYTICS_TOKEN?: string; // Cloudflare: Zone Read a Zone Analytics Read; bez něj konektor ai neběží
+  GOOGLE_SA_JSON?: string; // klíč servisního účtu s čtením GA4; bez něj konektor ga4 neběží
+  RESEND_API_KEY?: string;
+  EMAIL?: SendEmail; // Cloudflare Email Service, použije se jen bez RESEND_API_KEY
+  ALERT_EMAIL_FROM?: string; // adresa na doméně ověřené u služby, která e-maily posílá
+  ALERT_EMAIL_TO?: string; // příjemci oddělení čárkou
+  HUB_URL?: string; // odkaz v e-mailu
+  ACCESS_TEAM_DOMAIN?: string; // např. mojefirma.cloudflareaccess.com
+  ACCESS_AUD?: string;
+}
+
+export const STATES = ["ok", "warn", "fail", "unknown"] as const;
+export type CheckState = (typeof STATES)[number];
+
+/** Pořadí závažnosti pro „nejhorší stav“. unknown je horší než ok, lepší než warn. */
+export const SEVERITY: Record<CheckState, number> = { ok: 0, unknown: 1, warn: 2, fail: 3 };
+
+export function worst(states: Iterable<CheckState>): CheckState {
+  let w: CheckState = "ok";
+  for (const s of states) if (SEVERITY[s] > SEVERITY[w]) w = s;
+  return w;
+}
+
+/** Jedna konkrétní věc k řešení. Plní jen konektory hubu, push ji zahodí. */
+export interface CheckDetail {
+  title: string;
+  lines: string[];
+  link?: string;
+}
+
+export interface ReportCheck {
+  /** Interní příznak pro čekání na potřebná data nebo chybějící pokrytí. */
+  waiting?: boolean;
+  id: string;
+  state: CheckState;
+  area?: string;
+  value?: number;
+  unit?: string;
+  message?: string;
+  link?: string;
+  observed_at?: string;
+  details?: CheckDetail[];
+}
+
+export interface Report {
+  schema: "ops-hub/report@1";
+  project: string;
+  source: string;
+  sent_at?: string;
+  checks: ReportCheck[];
+  /** Denní čísla do metric_daily, jen vyjmenované metriky (bots.ts). */
+  metrics?: MetricValue[];
+}

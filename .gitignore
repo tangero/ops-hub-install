@@ -1,0 +1,21 @@
+node_modules/
+.wrangler/
+.dev.vars
+# Tvoje nastavení, aktualizace se ho nedotkne. Zálohuj si ho.
+wrangler.toml
+weby.yml
+cloudflare.json
+
+.venv/
+__pycache__/
+
+# Místní práci a údaje ke konektorům neukládej do repozitáře.
+.env
+.env.*
+.dev.vars.*
+!.dev.vars.example
+bezpecnost/pravidla/
+pravidla.lock.json
+bezpecnost/state/
+bezpecnost/.env
+bezpecnost/inventory.yml

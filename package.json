@@ -1,0 +1,49 @@
+{
+  "name": "ops-hub",
+  "private": true,
+  "type": "module",
+  "cloudflare": {
+    "bindings": {
+      "WRITE_TOKEN": {
+        "description": "Přihlašovací klíč správce hubu. Vygeneruj ve správci hesel náhodný klíč o **aspoň 32 znacích** bez mezer a diakritiky a ulož si ho, budeš se jím přihlašovat."
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "instalace": "node scripts/instalace.mjs instalace",
+    "pruvodce": "node scripts/instalace.mjs pruvodce",
+    "kontrola": "node scripts/instalace.mjs kontrola",
+    "bezpecnost": "node scripts/instalace.mjs bezpecnost",
+    "vydat": "node scripts/instalace.mjs vydat",
+    "dev": "node scripts/wrangler.mjs dev",
+    "ukazka": "node scripts/ukazka.mjs",
+    "deploy": "node scripts/wrangler.mjs deploy",
+    "db:migrate": "node scripts/wrangler.mjs d1 migrations apply DB --remote",
+    "wrangler": "node scripts/wrangler.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json",
+    "srovnat-roboty": "node scripts/srovnat-roboty.mjs",
+    "test:obnova": "node scripts/overit-obnovu.mjs",
+    "test:ui": "node scripts/overit-rozhrani.mjs",
+    "test:weby": "node scripts/overit-weby.mjs",
+    "pristupy": "node scripts/instalace.mjs pristupy",
+    "aktualizace": "node scripts/aktualizace.mjs"
+  },
+  "dependencies": {
+    "tldts": "7.6.10",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
+    "@types/node": "^22.20.8",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261208.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
+  }
+}

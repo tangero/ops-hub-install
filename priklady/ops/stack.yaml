@@ -1,0 +1,10 @@
+# Popis používaných služeb. Uveď skutečný účel, vynech údaje o přístupu.
+services:
+  - name: Web
+    runtime: Workers
+    provider: Cloudflare
+    purpose: Stránky a formulář pro přihlášení
+  - name: Přihlášky
+    type: D1
+    provider: Cloudflare
+    purpose: Uložení přihlášek

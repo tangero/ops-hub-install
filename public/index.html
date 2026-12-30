@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Ops hub · Provoz a bezpečnost</title>
+    <link rel="stylesheet" href="/hub.css" />
+    <script defer src="/app.js"></script>
+    <script defer src="/questions.js"></script>
+    <script defer src="/work.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="frame bar">
+        <h1>
+          <svg
+            aria-hidden="true"
+            width="31"
+            height="31"
+            viewBox="0 0 32 32"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+          >
+            <path d="M5 8h7l5 8h10M5 24h7l5-8" />
+            <circle cx="5" cy="8" r="3" fill="currentColor" />
+            <circle cx="5" cy="24" r="3" fill="currentColor" />
+            <circle cx="26" cy="16" r="4" fill="currentColor" /></svg
+          >Ops hub
+        </h1>
+        <span class="meta" role="status" id="meta">Načítám přehled…</span>
+        <button id="refresh" type="button" title="Načíst aktuální stav">Obnovit</button>
+        <button id="access" hidden>Správa přístupu</button>
+      </div>
+    </header>
+    <main class="frame">
+      <form id="login">
+        <label for="token">Přístupový klíč</label>
+        <input id="token" type="password" placeholder="Klíč pro čtení nebo správu" required autocomplete="off" />
+        <button class="primary">Přihlásit</button>
+      </form>
+      <div id="workspace" hidden>
+        <nav aria-label="Přehledy">
+          <button data-view="sites" aria-current="page">Weby <span id="siteCount"></span></button>
+          <button data-view="tasks">K řešení <span id="activeCount"></span></button>
+          <button data-view="changes">Změny <span id="changeCount"></span></button>
+          <button data-view="health">Měření <span id="gapCount"></span></button>
+        </nav>
+        <p id="loadError" role="alert" hidden></p>
+        <div id="banner" hidden></div>
+        <div id="silent" hidden>
+          <strong>Hub tě na výpadek neupozorní</strong>
+          <span>Není zapnutý žádný kanál, kam by zprávu poslal.</span>
+          <button type="button" class="link" id="openAlerts">Nastavit upozornění</button>
+        </div>
+        <section id="tasks" class="view" hidden>
+          <div class="heading">
+            <h2>Otevřené nálezy</h2>
+            <input id="search" type="search" aria-label="Hledat nález nebo web" placeholder="Hledat nález nebo web" />
+          </div>
+          <button type="button" id="siteFilter" hidden></button>
+          <div id="filters" role="group" aria-label="Výběr nálezů"></div>
+          <div id="findings"></div>
+        </section>
+        <section id="sites" class="view">
+          <h2 class="onlyReader">Stav webů. Vyber web nebo hodnotu pro podrobnosti.</h2>
+          <form id="addSite" hidden>
+            <label for="newSite">Přidat web</label>
+            <input id="newSite" placeholder="example.com" required maxlength="300" autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <button class="primary">Přidat</button>
+            <button type="button" id="editSites">Odebrat web</button>
+          </form>
+          <p id="siteResult" role="status" hidden></p>
+          <div id="matrix-wrap" tabindex="0" role="region" aria-label="Porovnání webů">
+            <table id="matrix" hidden>
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="hint legend">
+            Návštěvy a AI roboti jsou součet za 7 dní se změnou proti předchozím 7 dnům. Roboti ukazují podíl
+            nežádoucích na provozu za poslední celý den. Podrobnosti otevřeš kliknutím na hodnotu.
+          </p>
+          <section class="detail" id="detail" tabindex="-1" hidden></section>
+        </section>
+        <section id="changes" class="view" hidden>
+          <div class="heading">
+            <h2>Nepřečtené změny</h2>
+            <button id="acknowledge">Označit jako přečtené</button>
+          </div>
+          <p role="status" hidden id="readState"></p>
+          <div id="activity"></div>
+        </section>
+        <section id="health" class="view" hidden>
+          <section id="alerts" aria-labelledby="alertsTitle" hidden>
+            <div class="heading">
+              <h2 id="alertsTitle" tabindex="-1">Upozornění</h2>
+              <button type="button" class="primary" id="testAlerts" hidden>Poslat zkušební zprávu</button>
+            </div>
+            <ul id="channels"></ul>
+            <div id="testResult" role="status"></div>
+            <details id="alertSetup">
+              <summary>Jak upozornění nastavit</summary>
+              <p>Vyber si jeden kanál a připrav si jeho hodnoty.</p>
+              <dl>
+                <dt>Telegram</dt>
+                <dd>
+                  Napiš účtu @BotFather příkaz <code>/newbot</code>, dostaneš <code>TELEGRAM_BOT_TOKEN</code>. Novému
+                  botovi pošli libovolnou zprávu. <code>TELEGRAM_CHAT_ID</code> ti napíše účet @userinfobot.
+                </dd>
+                <dt>Discord</dt>
+                <dd>
+                  V nastavení kanálu otevři Integrace → Webhooky a vytvoř nový. Jeho adresa je
+                  <code>DISCORD_WEBHOOK</code>.
+                </dd>
+                <dt>Slack</dt>
+                <dd>
+                  Na <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a> založ
+                  aplikaci, zapni Incoming Webhooks a přidej webhook do kanálu. Jeho adresa je
+                  <code>SLACK_WEBHOOK</code>.
+                </dd>
+                <dt>E-mail přes Resend</dt>
+                <dd>
+                  Na <a href="https://resend.com/domains" target="_blank" rel="noreferrer">resend.com</a> ověř svoji
+                  doménu a vytvoř klíč <code>RESEND_API_KEY</code>. <code>ALERT_EMAIL_FROM</code> je odesílatel na této
+                  doméně, <code>ALERT_EMAIL_TO</code> příjemce. Víc adres odděl čárkou.
+                </dd>
+              </dl>
+              <p>Hodnoty ulož u Cloudflare, na téhle stránce se nezadávají:</p>
+              <ol>
+                <li>
+                  Otevři
+                  <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer"
+                    >Workers &amp; Pages</a
+                  >, vyber svůj hub a v něm Settings.
+                </li>
+                <li>V části Variables and Secrets zvol Add a typ Secret. Název opiš přesně, třeba <code>DISCORD_WEBHOOK</code>.</li>
+                <li>Potvrď tlačítkem Deploy, vrať se sem a nahoře zvol Obnovit.</li>
+                <li>Pošli zkušební zprávu.</li>
+              </ol>
+            </details>
+          </section>
+          <div class="heading"><h2>Co se podařilo změřit</h2></div>
+          <div id="coverage"></div>
+          <details class="jobs">
+            <summary>Běhy úloh hubu</summary>
+            <div id="jobs"></div>
+          </details>
+        </section>
+      </div>
+    </main>
+    <dialog id="inspector" aria-labelledby="inspectorTitle">
+      <div class="bar">
+        <h2 id="inspectorTitle"></h2>
+        <button id="close" type="button">Zavřít</button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+  </body>
+</html>

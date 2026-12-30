@@ -1,0 +1,14 @@
+# Použij stejná id jako v hlášeních webu. Tento soubor sám měření nespouští.
+monitors:
+  - id: prihlasky.prijem
+    area: Přihlášky
+    description: Web přijal a uložil zkušební přihlášku
+    source: prihlasky
+    interval_min: 60
+    cost: heavy
+  - id: prihlasky.fronta
+    area: E-mail
+    description: Ve frontě nezůstalo neodeslané potvrzení
+    source: prihlasky
+    interval_min: 60
+    cost: cheap

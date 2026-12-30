@@ -1,0 +1,387 @@
+import { citationLink } from "./proposal";
+import { metricTrend } from "./metrics";
+import { runBilling } from "./billing";
+import { runDomains } from "./domains";
+import { runUsage } from "./cf/usage";
+import { runInventory } from "./cf/inventory";
+import { disableAccounts, runAmbersight } from "./accounts";
+import { mcp } from "./mcp";
+import { runGsc } from "./gsc";
+import { definitionScope } from "./definition-scope";
+import { collectDefinitions } from "./definitions";
+import { sameOriginWrite, author, canRead, loginHint, bearer, pushIdentity, sha256Hex } from "./auth";
+import { applyReport, validateReport, MAX_BODY_BYTES } from "./report";
+import { checkSilence } from "./silence";
+import { channelStates, notificationReport, sendTest } from "./alerts";
+import { parseInventory, parseSites, parseStoredSites, syncRegistry } from "./registry";
+import { changeSites, rememberAddress, siteList, withAddress } from "./sites";
+import { overview, projectDetail, listAlerts } from "./api";
+import { runWebConnector } from "./web";
+import { runGa4Connector } from "./ga4";
+import { runMatomoConnector } from "./matomo";
+import { AI_INTERVAL_MIN, runAiConnector } from "./ai";
+import { runSecurityConnector } from "./security";
+import { digestDue, sendDigest } from "./digest";
+import { localTime, TRAFFIC_INTERVAL_MIN } from "./traffic";
+import type { Env } from "./types";
+
+import { checkExpirations, configurations, monitoring, safeError, syncEnabled, verifyCredentials } from "./health";
+import { fetchRepoFile, json, readJson } from "./http";
+import { brief, guidance } from "./guidance";
+import { activeFindings, taskGroups, changes, grouped, history, one, present, revisit, writeFinding } from "./findings";
+
+export async function handleReport(req: Request, env: Env, now = new Date()): Promise<Response> {
+  const token = bearer(req);
+  if (!token) return json({ error: "chybí bearer token" }, 401);
+  const identity = await pushIdentity(env.DB, token);
+  if (!identity) return json({ error: "neplatný token" }, 401);
+
+  const parsed = await readJson(req, MAX_BODY_BYTES);
+  if ("error" in parsed) return parsed.error;
+  const { body } = parsed;
+  const v = validateReport(body, now);
+  if (!v.ok) return json({ error: "neplatný report", details: v.errors }, 400);
+  const { projectId, hash } = identity;
+  if (v.report.project !== projectId) return json({ error: "token patří jinému projektu" }, 403);
+  try {
+    const result = await applyReport(env.DB, v.report, now, undefined, { pushHash: hash });
+    if (result.rejected === 401) return json({ error: "neplatný token" }, 401);
+    if (result.rejected === 404) return json({ error: "projekt není v registru" }, 404);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("check_source_conflict"))
+      return json({ error: "Stejné id kontroly používá jiný zdroj webu. Zvol jiný název kontroly." }, 409);
+    throw error;
+  }
+  return new Response(null, { status: 202 });
+}
+
+/** Ručně spouštěná akce nejvýš jednou za danou dobu. */
+async function oncePer(env: Env, action: "verify" | "test", ms: number, now = new Date()) {
+  const lock = await env.DB.prepare(
+    `INSERT INTO dispatch(channel,last_attempt) VALUES(?,?)
+    ON CONFLICT(channel) DO UPDATE SET last_attempt=excluded.last_attempt WHERE last_attempt<?`,
+  )
+    .bind(action, now.toISOString(), new Date(now.getTime() - ms).toISOString())
+    .run();
+  return !!lock.meta.changes;
+}
+
+/** Změna seznamu platí hned: registr se přepíše v odpovědi, nový web se změří za ní. */
+async function handleSites(req: Request, env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) {
+  if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
+  if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
+  const parsed = await readJson(req, 2048);
+  if ("error" in parsed) return parsed.error;
+  const now = new Date();
+  const result = await changeSites(env.DB, parsed.body, now);
+  if ("error" in result) return json({ error: result.error }, result.status);
+  // Uložený seznam převezme nejpozději další cron, i kdyby se teď převzít nepodařil.
+  const active = await runRegistry(env, now, null);
+  if (active && (parsed.body as { add?: unknown }).add !== undefined) {
+    const measured = runWebConnector(env.DB, now, result.id).catch((e) => console.error(safeError(e, env)));
+    if (ctx) ctx.waitUntil(measured);
+    else await measured;
+  }
+  return json({ id: result.id, active, sites: await siteList(env.DB) });
+}
+
+export async function handleFetch(
+  req: Request,
+  env: Env,
+  sites?: Sites,
+  ctx?: Pick<ExecutionContext, "waitUntil">,
+): Promise<Response> {
+  const url = new URL(req.url);
+  if (url.pathname === "/v1/verify") {
+    if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
+    if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
+    const parsed = await readJson(req, 512);
+    if ("error" in parsed) return parsed.error;
+    const now = new Date();
+    if (!(await oncePer(env, "verify", 60_000, now))) return json({ error: "Ověření proběhlo před méně než minutou." }, 429);
+    await handleScheduled(env, now, sites, true);
+    return json(await monitoring(env));
+  }
+  if (url.pathname === "/v1/notify-test") {
+    if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
+    if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
+    const parsed = await readJson(req, 512);
+    if ("error" in parsed) return parsed.error;
+    if (!(await oncePer(env, "test", 20_000)))
+      return json({ error: "Poslední zkouška byla před chvílí, zkus to za 20 sekund." }, 429);
+    return json({ results: await sendTest(sites === null ? await withAddress(env) : env) });
+  }
+  if (url.pathname === "/v1/sites" && sites === null) return handleSites(req, env, ctx);
+  if (url.pathname === "/v1/mcp") return mcp(req, env);
+  if (url.pathname === "/v1/report") {
+    if (req.method !== "POST") return json({ error: "jen POST" }, 405);
+    return handleReport(req, env);
+  }
+  if (url.pathname.startsWith("/v1/")) {
+    const finding = /^\/v1\/findings\/([1-9]\d{0,14})$/.exec(url.pathname);
+    if (finding && req.method === "POST") return writeFinding(req, env, Number(finding[1]));
+    if (req.method !== "GET") return json({ error: "jen GET" }, 405);
+    if (!(await canRead(req, env)))
+      return json({ error: "nepřihlášen", hint: sites === null ? loginHint(req, env) : null }, 401);
+    if (url.pathname === "/v1/monitoring") {
+      // Stránka čte měření po každém přihlášení. Adresu smí určit jen ověřený správce.
+      if (sites === null && (await author(req, env))) await rememberAddress(env, url.origin);
+      const [state, list] = await Promise.all([
+        monitoring(env),
+        // Nečitelný seznam nesmí skrýt stav měření, chybu ukáže úloha registry.
+        sites === null ? siteList(env.DB).catch(() => null) : null,
+      ]);
+      return json({ ...state, sites: list, channels: channelStates(env) });
+    }
+    if (url.pathname === "/v1/findings" || url.pathname === "/v1/changes") {
+      const cursor = url.searchParams.get("since");
+      if (cursor !== null && !/^\d{1,15}$/.test(cursor)) return json({ error: "Neplatná pozice historie." }, 400);
+      const delta = await changes(env.DB, cursor === null ? null : Number(cursor));
+      if (url.pathname === "/v1/changes") return json(delta);
+      if (url.searchParams.get("view") === "tasks")
+        return json({writable:!!(await author(req,env)),delta,...await taskGroups(env.DB)});
+      const rows = await activeFindings(env.DB);
+      return json({
+        writable: !!(await author(req, env)),
+        delta,
+        groups: grouped(rows).map((items) => items.map(present)),
+      });
+    }
+    if (finding) {
+      const id = Number(finding[1]),
+        f = await one(env.DB, id);
+      const repairOwner = env.GITHUB_OWNER || env.REGISTRY_REPO?.split("/")[0];
+      const before = Number(url.searchParams.get("before") || Number.MAX_SAFE_INTEGER);
+      if (!Number.isSafeInteger(before) || before < 1) return json({ error: "Neplatná revize." }, 400);
+      return f
+        ? json({
+            finding: present(f),
+            brief: brief(f),
+            history: await history(env.DB, id, before),
+            repairOwner,
+            citationLink: citationLink(repairOwner, f),
+          })
+        : json({ error: "Neznámý nález." }, 404);
+    }
+    const series = /^\/v1\/projects\/([a-z0-9._:-]{1,80})\/metrics$/.exec(url.pathname.replace(/%3A/gi, ":"));
+    if (series) {
+      const metric = url.searchParams.get("metric") ?? "",
+        days = Number(url.searchParams.get("days") ?? 30);
+      if (!/^[a-z0-9][a-z0-9_.:-]{0,79}$/.test(metric) || !Number.isInteger(days) || days < 1 || days > 90)
+        return json({ error: "Zadej metriku a 1 až 90 dnů." }, 400);
+      if (!(await env.DB.prepare("SELECT 1 FROM projects WHERE active=1 AND id=?").bind(series[1]).first()))
+        return json({ error: "Neznámý projekt." }, 404);
+      return json(await metricTrend(env.DB, series[1], metric, days));
+    }
+    if (url.pathname === "/v1/overview") return json(await overview(env.DB));
+    if (url.pathname === "/v1/alerts") return json(await listAlerts(env.DB, url.searchParams.get("open") === "1"));
+    const m = /^\/v1\/projects\/([a-z0-9._:-]+)$/.exec(url.pathname.replace(/%3A/gi, ":"));
+    if (m) {
+      const selection = env.GITHUB_DEFINITIONS_TOKEN ? definitionScope(env).key : null;
+      const d = await projectDetail(env.DB, m[1], new Date(), selection ?? "");
+      return d ? json(d) : json({ error: "neznámý projekt" }, 404);
+    }
+    return json({ error: "neznámá cesta" }, 404);
+  }
+  return env.ASSETS ? env.ASSETS.fetch(req) : new Response("Not found", { status: 404 });
+}
+
+const DAY_MS = 24 * 3600_000;
+
+async function runJob(
+  env: Env,
+  job: string,
+  now: Date,
+  everyMs: number,
+  fn: () => Promise<string | { message: string; partial: boolean } | null>,
+): Promise<boolean> {
+  const last = await env.DB.prepare("SELECT last_run_at, last_ok FROM hub_jobs WHERE job = ?")
+    .bind(job)
+    .first<{ last_run_at: string; last_ok: number }>();
+  if (last && last.last_ok && now.getTime() - Date.parse(last.last_run_at) < everyMs) return true;
+  let ok = true;
+  let partial = false;
+  let message: string;
+  try {
+    const result = await fn();
+    // Souběžné spuštění bez vlastní práce nesmí přepsat výsledek druhého běhu.
+    if (result === null) return true;
+    if (typeof result === "string") message = result;
+    else ({ message, partial } = result);
+  } catch (e) {
+    ok = false;
+    message = safeError(e, env);
+  }
+  await env.DB.prepare(
+    `INSERT INTO hub_jobs (job,last_run_at,last_ok,last_message,first_attempt_at,first_result,last_ok_at,failures)
+     VALUES (?,?,?,?,?,?,?,?)
+     ON CONFLICT (job) DO UPDATE SET last_run_at = excluded.last_run_at, last_ok = excluded.last_ok, last_message=excluded.last_message,
+       first_attempt_at=coalesce(first_attempt_at,excluded.first_attempt_at),first_result=coalesce(first_result,excluded.first_result),
+       last_ok_at=coalesce(excluded.last_ok_at,last_ok_at),failures=CASE WHEN excluded.last_ok=1 THEN 0 WHEN last_ok=0 AND last_run_at=excluded.last_run_at THEN failures ELSE failures+1 END
+       WHERE last_run_at<=excluded.last_run_at`,
+  )
+    .bind(
+      job,
+      now.toISOString(),
+      ok ? 1 : 0,
+      safeError(message, env),
+      now.toISOString(),
+      ok ? (partial ? "partial" : "ok") : "error",
+      ok ? now.toISOString() : null,
+      ok ? 0 : 1,
+    )
+    .run();
+  return ok;
+}
+
+/** Text je obsah weby.yml nasazený s hubem, `null` seznam uložený v D1. Bez hodnoty se čte inventory.yml z GitHubu. */
+export type Sites = string | null;
+
+async function runRegistry(env: Env, now: Date, sites?: Sites, force = false): Promise<boolean> {
+  if (sites === undefined) {
+    return runJob(env, "registry", now, force ? 0 : DAY_MS, async () => {
+      if (!env.REGISTRY_REPO || !env.REGISTRY_PATH) throw new Error("chybí REGISTRY_REPO nebo REGISTRY_PATH");
+      const projects = parseInventory(await fetchRepoFile(env.REGISTRY_REPO, env.REGISTRY_PATH, env.GITHUB_TOKEN));
+      await syncRegistry(env.DB, projects, now);
+      return `${projects.length} projektů`;
+    });
+  }
+  const stored = sites === null;
+  let text: string | null = sites;
+  if (stored) {
+    try {
+      text = (await env.DB.prepare("SELECT body FROM site_list WHERE id = 1").first<{ body: string }>())?.body ?? null;
+    } catch (e) {
+      // Chyba patří k úloze. Dosavadní weby se změří a upozornění odejdou i bez čtení seznamu.
+      return runJob(env, "registry", now, 0, async () => {
+        throw e;
+      });
+    }
+  }
+  if (text === null) {
+    return runJob(env, "registry", now, 0, async () => {
+      // Hub, který dosud četl weby.yml, nesmí po přepnutí vstupu potichu přestat hlídat.
+      if (await env.DB.prepare("SELECT 1 FROM projects WHERE active = 1 AND scope = 'web' LIMIT 1").first())
+        throw new Error("Seznam webů v D1 chybí, hlídám dál dosavadní weby");
+      return "zatím žádný web";
+    });
+  }
+  // Otisk ve zprávě úlohy: změněný seznam se načte hned v dalším běhu, stejný se znovu nezapisuje.
+  const version = `${stored ? "seznam v D1" : "weby.yml"} ${(await sha256Hex(text)).slice(0, 8)}`;
+  const last = await env.DB.prepare("SELECT last_message FROM hub_jobs WHERE job = 'registry'").first<{
+    last_message: string | null;
+  }>();
+  const same = !!last?.last_message?.endsWith(version);
+  return runJob(env, "registry", now, same && !force ? DAY_MS : 0, async () => {
+    const projects = stored ? parseStoredSites(text) : parseSites(text);
+    await syncRegistry(env.DB, projects, now, !same);
+    return `${projects.length} webů, ${version}`;
+  });
+}
+
+/** Jediný cron hubu (SPEC §6). Každá úloha si hlídá vlastní takt v hub_jobs. */
+export async function handleScheduled(env: Env, now = new Date(), sites?: Sites, verify = false): Promise<boolean> {
+  if (sites === null) env = await withAddress(env);
+  const digest = !verify && (await digestDue(env, now));
+  const interval = (ms: number) => (verify ? 0 : ms);
+  await disableAccounts(env);
+  await syncEnabled(env, now);
+  const results = [
+    await runRegistry(env, now, sites, verify),
+    await runJob(env, "web", now, 0, () => runWebConnector(env.DB, now)),
+    // Bez klíče se úloha ani nezapíše, aby po jeho doplnění běžela hned v dalším běhu cronu.
+    env.DOMAINS_ENABLED !== "1" ||
+      (await runJob(env, "domains", now, 0, () => runDomains(env.DB, now, verify))),
+    !env.GITHUB_BILLING_TOKEN ||
+      (await runJob(env, "github-billing", now, interval(DAY_MS), () => runBilling(env, now, "github-billing"))),
+    !env.RAILWAY_VIEW_TOKEN ||
+      (await runJob(env, "railway-usage", now, interval(DAY_MS), () => runBilling(env, now, "railway-usage"))),
+    !env.CF_USAGE_TOKEN || (await runJob(env, "inventory", now, interval(DAY_MS), () => runInventory(env, now))),
+    !env.CF_USAGE_TOKEN || (await runJob(env, "cloudflare", now, interval(3600_000), () => runUsage(env, now))),
+    !env.AMBERSIGHT_URL ||
+      !env.AMBERSIGHT_TOKEN ||
+      (await runJob(env, "ambersight", now, interval(3600_000), () => runAmbersight(env, now))),
+    !env.GITHUB_DEFINITIONS_TOKEN ||
+      (await runJob(env, "definitions", now, interval(DAY_MS), () => collectDefinitions(env, now))),
+    env.GSC_ENABLED !== "1" ||
+      !env.GOOGLE_SA_JSON ||
+      (!verify && now.getUTCHours() < 6) ||
+      (await runJob(
+        env,
+        "gsc",
+        now,
+        interval(now.getTime() - Date.parse(now.toISOString().slice(0, 10) + "T06:00:00Z") + 1),
+        () => runGsc(env.DB, env.GOOGLE_SA_JSON!, now),
+      )),
+    !env.GOOGLE_SA_JSON ||
+      (await runJob(env, "ga4", now, interval(TRAFFIC_INTERVAL_MIN * 60_000), () =>
+        runGa4Connector(env.DB, env.GOOGLE_SA_JSON!, now),
+      )),
+    !env.MATOMO_TOKEN ||
+      !env.MATOMO_URL ||
+      (await runJob(env, "matomo", now, interval(TRAFFIC_INTERVAL_MIN * 60_000), () =>
+        runMatomoConnector(env.DB, env.MATOMO_URL!, env.MATOMO_TOKEN!, now),
+      )),
+    !env.CF_ANALYTICS_TOKEN ||
+      (await runJob(env, "ai", now, interval(AI_INTERVAL_MIN * 60_000), () =>
+        runAiConnector(env.DB, env.CF_ANALYTICS_TOKEN!, now),
+      )),
+    // Před souhrnem vždy čerstvě, jinak stačí jednou za hodinu.
+    !env.REGISTRY_REPO ||
+      (await runJob(env, "security", now, verify || digest ? 0 : 3600_000, () => runSecurityConnector(env, now))),
+    !configurations(env).credentials[1] ||
+      (await runJob(env, "credentials", now, interval(DAY_MS), async () => {
+        await verifyCredentials(env, now);
+        return "Kontrola klíčů proběhla.";
+      })),
+    await runJob(env, "silence", now, 0, async () => {
+      const expiring=await checkExpirations(env,now);
+      return `${await checkSilence(env.DB, now)} změn, ${expiring} končících klíčů`;
+    }),
+    verify || (await runJob(env, "revisit", now, 0, async () => `${await revisit(env.DB, now)} k novému posouzení`)),
+    verify ||
+      (await runJob(env, "retention", now, DAY_MS, async () => {
+        const cut = new Date(now.getTime() - 90 * DAY_MS).toISOString();
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE digest_state SET pending=NULL WHERE pending IS NOT NULL AND json_extract(pending,'$.day')<? AND (lease IS NULL OR lease_until<=?)",
+          ).bind(localTime(now, "Europe/Prague").day, now.toISOString()),
+          env.DB.prepare("DELETE FROM account_events WHERE observed_at < ?").bind(cut),
+          env.DB.prepare("DELETE FROM usage_hourly WHERE hour < ?").bind(cut),
+          env.DB.prepare("DELETE FROM metric_archive WHERE day < ?").bind(cut.slice(0, 10)),
+          env.DB.prepare("DELETE FROM top_items WHERE week < ?").bind(cut.slice(0, 10)),
+          env.DB.prepare("DELETE FROM check_events WHERE at < ?").bind(cut),
+          env.DB.prepare("DELETE FROM alerts WHERE closed_at IS NOT NULL AND closed_at < ?").bind(cut),
+        ]);
+        return "ok";
+      })),
+    !digest || (await runJob(env, "digest", now, 0, () => sendDigest(env, now))),
+    verify || (await runJob(env, "notify", now, 0, () => notificationReport(env,now))),
+  ];
+  const allOk = results.every(Boolean);
+  if (!verify && env.HEARTBEAT_URL) {
+    // Dead-man: když hub nedoběhne nebo hlásí chybu, alert pošle externí služba.
+    const sent = await runJob(env, "heartbeat", now, 0, async () => {
+      const url = new URL(env.HEARTBEAT_URL!);
+      if (url.protocol !== "https:" || url.username || url.password)
+        throw new Error("Dohled nad hubem vyžaduje HTTPS bez přihlašovacích údajů v adrese");
+      if (!allOk) url.pathname = url.pathname.replace(/\/$/, "") + "/fail";
+      const r = await fetch(url.href, { redirect: "manual", signal: AbortSignal.timeout(8000) });
+      await r.body?.cancel();
+      if (!r.ok) throw new Error(`Dohled nad hubem nepřijal zprávu (HTTP ${r.status})`);
+      return allOk ? "Běh potvrzen" : "Porucha běhu oznámena";
+    });
+    return allOk && sent;
+  }
+  return allOk;
+}
+
+export const createHub = (sites?: Sites) =>
+  ({
+    fetch: (req: Request, env: Env, ctx: ExecutionContext) => handleFetch(req, env, sites, ctx),
+    scheduled: (_c: ScheduledController, env: Env, ctx: ExecutionContext) => {
+      ctx.waitUntil(handleScheduled(env, new Date(), sites));
+    },
+  }) satisfies ExportedHandler<Env>;
+
+export default createHub();

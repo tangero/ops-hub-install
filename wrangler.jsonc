@@ -1,0 +1,25 @@
+{
+  // Šablona pro tlačítko Deploy to Cloudflare. Instalace z terminálu má vlastní wrangler.toml.
+  "name": "ops-hub",
+  "main": "src/button.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Proměnné nastavené v dashboardu přežijí další nasazení.
+  "keep_vars": true,
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/v1/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ops-hub",
+      // Skutečné ID doplní Cloudflare do kopie při založení databáze.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": { "crons": ["*/15 * * * *"] }
+}

@@ -1,0 +1,50 @@
+name = "ops-hub"
+main = "src/install.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# Seznam webů (weby.yml) se nasazuje spolu s hubem.
+[[rules]]
+type = "Text"
+globs = ["**/*.yml"]
+fallthrough = true
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = ["/v1/*"]
+
+# database_id doplní npm run instalace.
+[[d1_databases]]
+binding = "DB"
+database_name = "ops-hub"
+database_id = ""
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+# Adresa hubu do e-mailů, doplní se při prvním nasazení.
+HUB_URL = ""
+# Jen když používáš Matomo, například https://matomo.example.com
+MATOMO_URL = ""
+# Repozitář s hlídáním zranitelností, doplní npm run bezpecnost.
+REGISTRY_REPO = ""
+
+# Zapni hodnotou "1" po nastavení GOOGLE_SA_JSON a gsc_property.
+GSC_ENABLED = ""
+# E-maily oddělené čárkou. Bez tohoto seznamu přes Access nikdo nezapisuje.
+ACCESS_WRITERS = ""
+# Jen pro nepovinné čtení definic z GitHubu.
+GITHUB_OWNER = ""
+# Ponech jen vybrané repozitáře. Bez řádku se kontrolují všechny weby s repo.
+# GITHUB_DEFINITIONS_REPOS = "prvni,druhy"
+
+# Nepovinné konektory pro registrace a spotřebu. Klíče patří do secrets.
+DOMAINS_ENABLED = ""
+GITHUB_BILLING_ACCOUNT = ""
+GITHUB_BUDGET_USD = ""
+RAILWAY_WORKSPACE = ""
+RAILWAY_BUDGET_USD = ""
