@@ -10,11 +10,13 @@ Hub běží na tvém účtu Cloudflare. Autorům nic neposílá.
 
 Potřebuješ účet [Cloudflare](https://dash.cloudflare.com/sign-up) a [GitHub](https://github.com/signup). Terminál ne.
 
-1. Ve správci hesel vygeneruj náhodný klíč o aspoň 32 znacích a ulož si ho. Budeš se jím přihlašovat.
-2. Zvol tlačítko a propoj Cloudflare s GitHubem. Klíč vlož do pole `WRITE_TOKEN`, ostatní pole můžeš nechat.
-3. Po nasazení otevři adresu hubu, přihlas se klíčem a na kartě **Weby** přidej první web.
+1. [Vytvoř klíč pro Cloudflare](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub). Oprávnění jsou předvyplněná a jen pro čtení. Zvol *Continue to summary*, pak *Create Token* a hodnotu si zkopíruj.
+2. Zvol tlačítko nahoře a propoj Cloudflare s GitHubem. Do `CF_TOKEN` vlož klíč, do `WRITE_TOKEN` aspoň 32 náhodných znaků ze správce hesel. To bude tvoje heslo do hubu. Ostatní pole nech být.
+3. Cloudflare založí databázi a hub nasadí. Otevři jeho adresu, přihlas se heslem a na kartě **Weby** přidej první web.
 4. Na kartě **Měření** zapni upozornění a pošli zkušební zprávu.
 5. [Zapni nabízení nových verzí](NAVOD.md#nová-verze-po-instalaci-tlačítkem), zabere to pár minut.
+
+Účet i domény si hub podle klíče najde sám. U webů vedených přes Cloudflare do hodiny uvidíš i AI roboty, DNS a certifikáty.
 
 Zatím tak nejdou zapnout zranitelnosti v knihovnách a e-maily přes Cloudflare. Kvůli nim zvol instalaci z terminálu.
 

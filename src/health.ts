@@ -23,7 +23,7 @@ export async function credential(db: D1Database, source: string, now: Date, expi
 
 export async function verifyCredentials(env: Env, now: Date) {
   const failed: string[] = [];
-  const cf = async (token: string, source: string) => {
+  const cf = async (token: string, source: string, also?: string) => {
     const read = (scope: string) =>
       fetch(`https://api.cloudflare.com/client/v4/${scope}/tokens/verify`, {
         headers: { authorization: "Bearer " + token.trim() },
@@ -43,11 +43,15 @@ export async function verifyCredentials(env: Env, now: Date) {
     const body = parsed.body as { success: boolean; result?: { status: string; expires_on?: string } };
     if (!r.ok || body?.success !== true || body.result?.status !== "active")
       throw new Error("Klíč Cloudflare není aktivní");
-    await credential(env.DB, source, now, body.result.expires_on ?? null);
+    for (const name of also ? [source, also] : [source])
+      await credential(env.DB, name, now, body.result.expires_on ?? null);
   };
-  if (env.CF_ANALYTICS_TOKEN)
+  // Společný klíč z tlačítka se ověří jedním požadavkem.
+  const shared = !!env.CF_TOKEN && env.CF_ANALYTICS_TOKEN === env.CF_USAGE_TOKEN;
+  if (env.CF_ANALYTICS_TOKEN && !shared)
     await cf(env.CF_ANALYTICS_TOKEN, "ai").catch(() => failed.push("Cloudflare pro AI roboty"));
-  if (env.CF_USAGE_TOKEN) await cf(env.CF_USAGE_TOKEN, "cloudflare").catch(() => failed.push("Cloudflare pro účet"));
+  if (env.CF_USAGE_TOKEN)
+    await cf(env.CF_USAGE_TOKEN, "cloudflare", shared ? "ai" : undefined).catch(() => failed.push("Cloudflare pro účet"));
   if (env.GITHUB_TOKEN && env.REGISTRY_REPO) {
     try {
       const r = await fetch(`https://api.github.com/repos/${env.REGISTRY_REPO}`, {
@@ -115,7 +119,7 @@ export function configurations(e: Env): Record<string, Setup> {
     ga4: ["Google Analytics", google, "Povol čtení dané služby účtu Google a ověř číselné ID.", 360],
     matomo: ["Matomo", !!e.MATOMO_TOKEN && !!e.MATOMO_URL, "Ověř adresu Matoma, číslo webu a klíč pro čtení.", 360],
     ai: ["AI roboti", !!e.CF_ANALYTICS_TOKEN, "Ověř čtení zón a analytiky, výběr domén a provoz přes Cloudflare.", 360],
-    cloudflare: ["Účet Cloudflare", !!e.CF_USAGE_TOKEN, "Zkontroluj CF_CONFIG, čtení analytiky účtu a plánů úloh.", 60],
+    cloudflare: ["Účet Cloudflare", !!e.CF_USAGE_TOKEN, e.CF_TOKEN && !e.CF_CONFIG ? "Vytvoř klíč CF_TOKEN znovu podle návodu a vlož ho do nastavení Workeru." : "Zkontroluj CF_CONFIG, čtení analytiky účtu a plánů úloh.", 60],
     inventory: [
       "Nastavení Cloudflare",
       !!e.CF_USAGE_TOKEN,
@@ -228,7 +232,7 @@ export async function monitoring(env: Env, now = new Date()) {
         )),
     ambersight: !!env.AMBERSIGHT_URL !== !!env.AMBERSIGHT_TOKEN,
     gsc: env.GSC_ENABLED === "1" && !env.GOOGLE_SA_JSON,
-    cloudflare: !!env.CF_USAGE_TOKEN !== !!env.CF_CONFIG,
+    cloudflare: !!env.CF_USAGE_TOKEN !== !!(env.CF_CONFIG || env.CF_TOKEN),
     "github-billing": !!env.GITHUB_BILLING_ACCOUNT !== !!env.GITHUB_BILLING_TOKEN,
     "railway-usage": !!env.RAILWAY_WORKSPACE !== !!env.RAILWAY_VIEW_TOKEN,
     digest: !!(env.RESEND_API_KEY || env.ALERT_EMAIL_FROM || env.ALERT_EMAIL_TO) && !canEmail(env),

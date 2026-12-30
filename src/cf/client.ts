@@ -1,5 +1,6 @@
 import type { Env, ReportCheck } from "../types";
 import { account, publishChecks, remoteJson } from "../accounts";
+import { detectConfig } from "./auto";
 import { parseCf, type CfConfig } from "./config";
 
 const root = "https://api.cloudflare.com/client/v4";
@@ -29,7 +30,7 @@ type Result = {
 const incomplete = () => new Error("Cloudflare vrátil neúplná data.");
 export function cfClient(token: string, accountId: string) {
   const headers = { authorization: "Bearer " + token.trim(), "content-type": "application/json" };
-  const path = (p: string) => root + (p.startsWith("/zones/") ? p : "/accounts/" + accountId + p);
+  const path = (p: string) => root + (/^\/(?:zones|accounts)[/?]/.test(p) ? p : "/accounts/" + accountId + p);
   const read = async (p: string) => {
     const body = (await remoteJson(path(p), { headers })) as Result;
     if (body?.success !== true || body.result == null) throw incomplete();
@@ -91,8 +92,11 @@ export type Client = ReturnType<typeof cfClient>;
 export type Context = { id: string; config: CfConfig; client: Client; now: Date; db: D1Database };
 export async function connect(env: Env, now: Date): Promise<Context> {
   const db = env.DB;
-  const { results } = await db.prepare("SELECT id FROM projects WHERE scope='web' AND active=1").all<{ id: string }>();
-  const config = parseCf(env.CF_CONFIG, new Set(results.map((r) => r.id)));
+  const { results } = await db.prepare("SELECT id,url FROM projects WHERE scope='web' AND active=1 ORDER BY id").all<{ id: string; url: string | null }>();
+  const config =
+    env.CF_TOKEN && !env.CF_CONFIG
+      ? await detectConfig(cfClient(env.CF_USAGE_TOKEN!, ""), results)
+      : parseCf(env.CF_CONFIG, new Set(results.map((r) => r.id)));
   const id = await account(db, "cloudflare", "Cloudflare", config.account, now);
   return { id, config, client: cfClient(env.CF_USAGE_TOKEN!, config.account), now, db };
 }
@@ -107,7 +111,7 @@ export function blockedRead(id: string, subject: string, permission: string, err
   const http = error instanceof Error ? error.message.match(/HTTP (401|403|404|429|5\d{2})\b/)?.[0] : null;
   const action =
     http === "HTTP 403" || http === "HTTP 401"
-      ? `Ověř CF_USAGE_TOKEN, vybraný účet a zóny. Potřebuješ oprávnění ${permission} pro čtení.`
+      ? `Ověř CF_USAGE_TOKEN (po instalaci tlačítkem CF_TOKEN), vybraný účet a zóny. Potřebuješ oprávnění ${permission} pro čtení.`
       : http === "HTTP 429"
         ? "Služba omezila počet čtení. Vyčkej na další běh."
         : `Zkontroluj dostupnost a čtení ${permission}.`;

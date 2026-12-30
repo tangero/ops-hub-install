@@ -61,7 +61,10 @@ export function githubLink(owner, kind) {
   if (kind === "watch") u.searchParams.set("vulnerability_alerts", "read");
   return u.href;
 }
+/** Jediný klíč pro kopii z tlačítka. Odkaz je i ve formuláři tlačítka (package.json) a v README. */
+export const buttonFeatures = ["account", "usage", "workers", "pages", "ai", "dns", "certificates"];
 const switches = {
+  account: ["account_settings"],
   ai: ["zone", "analytics"],
   usage: ["account_analytics"],
   workers: ["workers_scripts"],
@@ -86,7 +89,7 @@ export function cloudflareLink(features = ["ai"], scope = {}) {
   u.searchParams.set("accountId", scope.account ?? "*");
   // Formulář Cloudflare může předvolbu zóny ignorovat. Výběr se ověřuje v souhrnu.
   if (keys.has("zone")) u.searchParams.set("zoneId", scope.zone ?? "all");
-  u.searchParams.set("name", features.includes("ai") ? "Ops hub AI" : "Ops hub provoz");
+  u.searchParams.set("name", features.includes("account") ? "Ops hub" : features.includes("ai") ? "Ops hub AI" : "Ops hub provoz");
   return u.href.replaceAll("+", "%20");
 }
 

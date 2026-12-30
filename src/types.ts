@@ -10,6 +10,7 @@ export interface Env {
   WRITE_TOKEN?: string; // samostatný klíč jen pro správu nálezů ve vlastní D1
   ACCESS_WRITERS?: string; // výslovný seznam účtů vlastníků
   MCP_TOKEN?: string;
+  CF_TOKEN?: string; // kopie z tlačítka: jeden klíč pro čtení účtu, zón i analytiky
   CF_USAGE_TOKEN?: string;
   CF_CONFIG?: string;
   AMBERSIGHT_ACCOUNT?: string;

@@ -1,4 +1,4 @@
-94ecf5a60554eb6337f3cd890a8677e2f3260149 security-watch 33eac6242af1808b84bae65cc0c4e0c2b6b827d4
+31bf2c82d924d0c995a135150ccb012cacb1d0b5 security-watch 33eac6242af1808b84bae65cc0c4e0c2b6b827d4
 .github/workflows/ci.yml
 THIRD-PARTY.md
 LICENSE
@@ -94,6 +94,7 @@ src/billing.ts
 src/bots.ts
 src/button.ts
 src/cf/access.ts
+src/cf/auto.ts
 src/cf/client.ts
 src/cf/config.ts
 src/cf/cron.ts
@@ -158,6 +159,7 @@ test/hlaseni.test.ts
 test/http.test.ts
 test/instalace-cli.test.ts
 test/instalace.test.ts
+test/jeden-klic.test.ts
 test/kanaly-na-strance.test.ts
 test/klice-webu.test.ts
 test/limity.test.ts

@@ -17,6 +17,7 @@ import { parseInventory, parseSites, parseStoredSites, syncRegistry } from "./re
 import { changeSites, rememberAddress, siteList, withAddress } from "./sites";
 import { overview, projectDetail, listAlerts } from "./api";
 import { runWebConnector } from "./web";
+import { ACCOUNT_CRON, withCfToken } from "./cf/auto";
 import { runGa4Connector } from "./ga4";
 import { runMatomoConnector } from "./matomo";
 import { AI_INTERVAL_MIN, runAiConnector } from "./ai";
@@ -82,6 +83,11 @@ async function handleSites(req: Request, env: Env, ctx?: Pick<ExecutionContext, 
     if (ctx) ctx.waitUntil(measured);
     else await measured;
   }
+  // Znovu přidaný web nesmí čekat zónu Cloudflare, ze které mezitím odešel (requireKnownZones).
+  if (env.CF_TOKEN && (parsed.body as { remove?: unknown }).remove !== undefined)
+    await env.DB.prepare("DELETE FROM checks_current WHERE project_id=? AND source IN ('hub-inventory','hub-ai')")
+      .bind(result.id)
+      .run();
   return json({ id: result.id, active, sites: await siteList(env.DB) });
 }
 
@@ -284,6 +290,8 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
   if (sites === null) env = await withAddress(env);
   const digest = !verify && (await digestDue(env, now));
   const interval = (ms: number) => (verify ? 0 : ms);
+  // S jediným klíčem z tlačítka má čtení účtu vlastní cron, viz handleAccount. Ruční ověření pustí všechno.
+  const apart = !!env.CF_TOKEN && !verify;
   await disableAccounts(env);
   await syncEnabled(env, now);
   const results = [
@@ -296,8 +304,8 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
       (await runJob(env, "github-billing", now, interval(DAY_MS), () => runBilling(env, now, "github-billing"))),
     !env.RAILWAY_VIEW_TOKEN ||
       (await runJob(env, "railway-usage", now, interval(DAY_MS), () => runBilling(env, now, "railway-usage"))),
-    !env.CF_USAGE_TOKEN || (await runJob(env, "inventory", now, interval(DAY_MS), () => runInventory(env, now))),
-    !env.CF_USAGE_TOKEN || (await runJob(env, "cloudflare", now, interval(3600_000), () => runUsage(env, now))),
+    apart || !env.CF_USAGE_TOKEN || (await runJob(env, "inventory", now, interval(DAY_MS), () => runInventory(env, now))),
+    apart || !env.CF_USAGE_TOKEN || (await runJob(env, "cloudflare", now, interval(3600_000), () => runUsage(env, now))),
     !env.AMBERSIGHT_URL ||
       !env.AMBERSIGHT_TOKEN ||
       (await runJob(env, "ambersight", now, interval(3600_000), () => runAmbersight(env, now))),
@@ -322,9 +330,10 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
       (await runJob(env, "matomo", now, interval(TRAFFIC_INTERVAL_MIN * 60_000), () =>
         runMatomoConnector(env.DB, env.MATOMO_URL!, env.MATOMO_TOKEN!, now),
       )),
-    !env.CF_ANALYTICS_TOKEN ||
+    apart ||
+      !env.CF_ANALYTICS_TOKEN ||
       (await runJob(env, "ai", now, interval(AI_INTERVAL_MIN * 60_000), () =>
-        runAiConnector(env.DB, env.CF_ANALYTICS_TOKEN!, now),
+        runAiConnector(env.DB, env.CF_ANALYTICS_TOKEN!, now, !!env.CF_TOKEN),
       )),
     // Před souhrnem vždy čerstvě, jinak stačí jednou za hodinu.
     !env.REGISTRY_REPO ||
@@ -376,12 +385,43 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
   return allOk;
 }
 
-export const createHub = (sites?: Sites) =>
-  ({
-    fetch: (req: Request, env: Env, ctx: ExecutionContext) => handleFetch(req, env, sites, ctx),
-    scheduled: (_c: ScheduledController, env: Env, ctx: ExecutionContext) => {
-      ctx.waitUntil(handleScheduled(env, new Date(), sites));
+/**
+ * Čtení účtu Cloudflare v kopii z tlačítka, v každém běhu jedna úloha. Tarif Free dovolí běhu 50 vnějších požadavků
+ * a čtení účtu by je vzalo upozorněním na výpadek.
+ */
+export async function handleAccount(env: Env, now = new Date()): Promise<boolean> {
+  if (!env.CF_TOKEN) return true;
+  const { results } = await env.DB.prepare(
+    `SELECT job,last_run_at,last_ok,(SELECT updated_at FROM site_list WHERE id=1) AS changed FROM hub_jobs
+     WHERE job IN ('inventory','ai','cloudflare')`,
+  ).all<{ job: string; last_run_at: string; last_ok: number; changed: string | null }>();
+  const jobs: [string, number, () => Promise<string>][] = [
+    ["inventory", DAY_MS, () => runInventory(env, now)],
+    ["ai", AI_INTERVAL_MIN * 60_000, () => runAiConnector(env.DB, env.CF_ANALYTICS_TOKEN!, now, true)],
+    ["cloudflare", 3600_000, () => runUsage(env, now)],
+  ];
+  const due = jobs
+    .map(([job, every, run]) => ({ job, every, run, last: results.find((r) => r.job === job) }))
+    // Změněný seznam webů se načte hned, ne až za několik hodin.
+    .filter(
+      ({ every, last }) =>
+        !last?.last_ok || +now - Date.parse(last.last_run_at) >= every || (last.changed ?? "") > last.last_run_at,
+    )
+    // Nejdéle čekající první, aby opakovaně neúspěšná úloha nezdržela ostatní.
+    .sort((a, b) => (a.last?.last_run_at ?? "").localeCompare(b.last?.last_run_at ?? ""))[0];
+  return !due || runJob(env, due.job, now, 0, due.run);
+}
+
+export const createHub = (sites?: Sites) => {
+  const own = (env: Env) => (sites === null ? withCfToken(env) : env);
+  return {
+    fetch: (req: Request, env: Env, ctx: ExecutionContext) => handleFetch(req, own(env), sites, ctx),
+    scheduled: (c: ScheduledController, env: Env, ctx: ExecutionContext) => {
+      ctx.waitUntil(
+        c.cron === ACCOUNT_CRON ? handleAccount(own(env)) : handleScheduled(own(env), new Date(), sites),
+      );
     },
-  }) satisfies ExportedHandler<Env>;
+  } satisfies ExportedHandler<Env>;
+};
 
 export default createHub();

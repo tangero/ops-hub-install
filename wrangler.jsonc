@@ -21,5 +21,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  "triggers": { "crons": ["*/15 * * * *"] }
+  // Druhý cron čte účet Cloudflare zvlášť, aby na tarifu Free nebral požadavky hlídání webů.
+  "triggers": { "crons": ["*/15 * * * *", "7-59/10 * * * *"] }
 }

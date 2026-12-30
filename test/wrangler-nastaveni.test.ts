@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unstable_readConfig as readConfig } from "wrangler";
+import { ACCOUNT_CRON } from "../src/cf/auto";
 
 let dir: string;
 const path = (...names: string[]) => join(dir, ...names);
@@ -49,8 +50,9 @@ it("s místním wrangler.toml se jen nasadí a každý příkaz dostane toto nas
 it.skipIf(!existsSync("instalace/wrangler.jsonc"))("šablona tlačítka se od instalace z terminálu liší jen vstupem a chybějícími proměnnými", () => {
   const button = readConfig({ config: "instalace/wrangler.jsonc" });
   const terminal = readConfig({ config: "instalace/wrangler.example.toml" });
-  for (const key of ["name", "compatibility_date", "workers_dev", "preview_urls", "triggers"] as const)
+  for (const key of ["name", "compatibility_date", "workers_dev", "preview_urls"] as const)
     expect(button[key], key).toEqual(terminal[key]);
+  expect(button.triggers.crons).toEqual([...terminal.triggers.crons!, ACCOUNT_CRON]);
   expect(button.assets).toEqual(terminal.assets);
   expect(button.d1_databases).toEqual([
     { ...terminal.d1_databases[0], database_id: "00000000-0000-0000-0000-000000000000" },

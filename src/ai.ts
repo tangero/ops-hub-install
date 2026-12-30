@@ -319,7 +319,7 @@ function sampleOf({ total, all }: ReturnType<typeof readCounts>) {
   return { coarse: estimate >= COARSE_INTERVAL * observed, samples: relevant.length ? observed : 0 };
 }
 
-export function runAiConnector(db: D1Database, token: string, now: Date): Promise<string> {
+export function runAiConnector(db: D1Database, token: string, now: Date, optional = false): Promise<string> {
   const auth = { Authorization: `Bearer ${token.trim()}`, "Content-Type": "application/json" };
   const firstError = (b: unknown) => (b as { errors?: { message?: string }[] } | null)?.errors?.[0]?.message ?? "";
 
@@ -363,6 +363,15 @@ export function runAiConnector(db: D1Database, token: string, now: Date): Promis
 
   return (async () => {
     const zones = await listZones();
+    // Klíč z tlačítka vkládá i ten, kdo weby v Cloudflare nemá. To není chyba.
+    const hadZones = () =>
+      db
+        .prepare(
+          "SELECT 1 FROM checks_current c JOIN projects p ON p.id=c.project_id WHERE p.active=1 AND c.source=? LIMIT 1",
+        )
+        .bind(AI_SOURCE)
+        .first();
+    if (!zones.length && optional && !(await hadZones())) return "Klíč nevidí žádnou doménu v Cloudflare, AI roboty není kde měřit.";
     if (!zones.length) throw new Error("token nevidí žádnou doménu, chybí mu Zone → Zone → Read");
     const { results } = await db
       .prepare("SELECT id, url,ai_scope FROM projects WHERE active = 1 AND url IS NOT NULL")

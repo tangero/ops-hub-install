@@ -284,6 +284,10 @@ Přehled převzatého kódu a jeho licencí je v souboru `THIRD-PARTY.md` v koř
 
 ## Hlídání účtu Cloudflare
 
+**Po instalaci tlačítkem** stačí jediný klíč `CF_TOKEN` a nic dalšího nenastavuješ. Hub podle něj najde účet a domény hlídaných webů. Čte spotřebu účtu, AI roboty, DNS a certifikáty. Když klíč chybí nebo vypršel, [vytvoř nový](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub) a ve svém Workeru ho ulož v *Settings → Variables and Secrets* jako *Secret* se jménem `CF_TOKEN`. Máš-li víc účtů, vyber při vytváření klíče jen ten, na kterém běží hub.
+
+Zbytek této části platí pro instalaci z terminálu, kde si rozsah vybíráš sám.
+
 Konektor je volitelný. Při větším počtu prostředků potřebuje placený tarif Workers. Spotřebu i úlohy načítá v hodinovém intervalu, konfiguraci jednou denně. Provozní data zůstávají u tebe. Pro vlastní instalaci vyber pouze čtení.
 
 1. Zkopíruj `cloudflare.example.json` do `cloudflare.json`. Uprav `account` podle ID účtu. Odstraň všechny ukázkové položky, které nebudeš měřit. Pro čtení počtu požadavků Workers stačí položka `account`. Každé `project` odkazuje na stálé `id` z `weby.yml`. Soubor nepatří do Gitu.

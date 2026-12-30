@@ -33,6 +33,7 @@ interface Pack {
 }
 type RecordRow = { name: string; content: string };
 
+import { requireKnownZones } from "./auto";
 import { snapshot, readSnapshot } from "./snapshot";
 const safeId = (id: unknown): id is string => typeof id === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
 async function deployed(
@@ -244,7 +245,9 @@ async function dns(out: Results, zone: Zone, suffix: string | null, workers: Scr
 export async function runInventory(env: Env, now: Date) {
   const ctx = await connect(env, now),
     { client, config } = ctx;
+  if (env.CF_TOKEN && !env.CF_CONFIG) await requireKnownZones(env.DB, config);
   const out = new Results(ctx, "inventory");
+  const packs = new Map<string, Promise<Pack[]>>();
   const checkDns = config.zones?.some((z) => z.dns);
   const [apps, sub, pages, scripts] = await Promise.all([
     config.access ? client.list<AccessApp>("/access/apps").catch(() => null) : null,
@@ -278,8 +281,8 @@ export async function runInventory(env: Env, now: Date) {
     if (z.dns) await dns(out, z, suffix, scripts, pages);
     if (z.certificates) {
       try {
-        const packs = await client.list<Pack>(`/zones/${z.id}/ssl/certificate_packs`);
-        out.add(z.project, certificate(packs, z, now));
+        if (!packs.has(z.id)) packs.set(z.id, client.list<Pack>(`/zones/${z.id}/ssl/certificate_packs`));
+        out.add(z.project, certificate(await packs.get(z.id)!, z, now));
       } catch (e) {
         out.add(z.project, blockedRead("cf.certificates:" + z.id, z.host, "SSL and Certificates", e));
       }
