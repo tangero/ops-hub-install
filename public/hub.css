@@ -480,6 +480,7 @@ a {
   font-size: 12px;
 }
 #banner,
+#release,
 #silent,
 .caution,
 #loadError {
@@ -491,6 +492,7 @@ a {
   gap: 6px 15px;
 }
 #banner button,
+#release button,
 #silent button {
   margin-left: auto;
   color: inherit;
@@ -931,16 +933,19 @@ body:has(dialog[open]) {
     margin-left: 5px;
   }
   #banner,
+  #release,
   #silent {
     padding: 12px;
     display: block;
     font-size: 14px;
   }
   #banner span,
+  #release span,
   #silent span {
     display: block;
   }
   #banner button,
+  #release button,
   #silent button {
     margin: 0;
   }
@@ -1631,6 +1636,7 @@ button.primary {
   font-weight: 400;
 }
 
+#release:not([hidden]),
 #silent:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
@@ -1676,4 +1682,75 @@ button.primary {
 }
 #alertSetup li {
   margin: 6px 0;
+}
+
+#passkey {
+  max-width: 680px;
+  margin: 14px 0;
+  padding: 24px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#passkey h2 {
+  margin: 0 0 8px;
+}
+#passkey p {
+  margin: 0 0 16px;
+}
+#passkey label,
+#passkey input {
+  display: block;
+}
+#passkey input {
+  width: 100%;
+  margin: 4px 0 12px;
+  padding: 10px;
+  font: inherit;
+  font-size: 16px;
+}
+#passkey button {
+  min-height: 44px;
+}
+#passkey details {
+  margin-top: 16px;
+}
+#passkey details p {
+  margin: 8px 0 0;
+}
+#passkey #passkeyResult {
+  margin: 16px 0 0;
+}
+#devices li {
+  margin-bottom: 10px;
+}
+#release {
+  background: #eef3ff;
+  border-color: var(--accent);
+  color: #14306b;
+}
+#release button {
+  color: inherit;
+}
+.release + .release {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.release .todo {
+  padding: 10px 14px;
+  background: #fff8e1;
+  border-radius: 8px;
+}
+.updateLink {
+  margin: 20px 0 12px;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
 }

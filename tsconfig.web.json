@@ -11,5 +11,5 @@
     "types": [],
     "skipLibCheck": true
   },
-  "include": ["public/app.js", "public/work.js", "public/questions.js", "scripts/ukazka-klient.js"]
+  "include": ["public/app.js", "public/work.js", "public/questions.js", "public/passkey.js", "public/releases.js", "scripts/ukazka-klient.js"]
 }

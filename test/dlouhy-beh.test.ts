@@ -70,6 +70,8 @@ it.each(["2026-03-22", "2026-10-18"])(
           return Response.json({ status: "fail", issues: ["Pouze v testovacím e-mailu"] });
         return Response.json({ status: "ok" });
       }
+      // Popis verzí smí číst jen jednou denně. Nedostupný GitHub tu zároveň nesmí ohlásit poruchu hubu.
+      if (u.pathname.endsWith("/verze.json")) return new Response("[]", { status: 404 });
       invalid.push(u.hostname);
       return new Response(null, { status: 404 });
     });

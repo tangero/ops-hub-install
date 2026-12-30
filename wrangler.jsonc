@@ -21,6 +21,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Vazba nic neposílá, dokud nejsou nastavené ALERT_EMAIL_FROM a ALERT_EMAIL_TO.
+  "send_email": [{ "name": "EMAIL" }],
   // Druhý cron čte účet Cloudflare zvlášť, aby na tarifu Free nebral požadavky hlídání webů.
   "triggers": { "crons": ["*/15 * * * *", "7-59/10 * * * *"] }
 }

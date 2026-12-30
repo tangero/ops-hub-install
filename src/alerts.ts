@@ -2,6 +2,7 @@ import { safeError } from "./redact";
 import { keyTitle } from "./keys";
 import { sha256Hex } from "./auth";
 import { readJson, readText } from "./http";
+import type { Release } from "./release-format";
 import type { Env } from "./types";
 
 export const REMIND_AFTER_MS = 24 * 3600_000;
@@ -219,7 +220,7 @@ export function channelStates(env: Env) {
     // Samotná vazba EMAIL ještě neznamená, že správce e-maily zapínal.
     state(
       "email",
-      [["RESEND_API_KEY", env.RESEND_API_KEY || env.EMAIL], ["ALERT_EMAIL_FROM", from], ["ALERT_EMAIL_TO", to]],
+      [["vazba EMAIL", env.RESEND_API_KEY || env.EMAIL], ["ALERT_EMAIL_FROM", from], ["ALERT_EMAIL_TO", to]],
       !!(env.RESEND_API_KEY || from || to),
     ),
     state("telegram", [["TELEGRAM_BOT_TOKEN", env.TELEGRAM_BOT_TOKEN], ["TELEGRAM_CHAT_ID", env.TELEGRAM_CHAT_ID]]),
@@ -284,6 +285,30 @@ async function chat(env: Env, channel: Exclude<Channel, "email">, list: Notifica
       throw new Error("Chybí potvrzení");
   }
   return count;
+}
+
+/** Jednorázová zpráva o nové verzi. */
+export function announce(env: Env, channel: Channel, list: Release[]) {
+  const title = `Nová verze ops-hubu ${list[0].verze}: ${list[0].nazev}`;
+  if (channel !== "email") return chat(env, channel, [{ alertId: 0, kind: "open", text: title, summary: title }]);
+  const items = (name: string, rows: string[]) =>
+    rows.length ? `<p><strong>${name}</strong></p><ul>${rows.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : "";
+  const home = mailHome(env.HUB_URL);
+  const html = list
+    .slice(0, 10)
+    .map(
+      (r) =>
+        `<h3>${esc(r.verze)} · ${esc(r.nazev)}</h3>` +
+        items("Nově", r.novinky) + items("Opraveno", r.opravy),
+    )
+    .join("");
+  const todo = items("Co po aktualizaci udělat", [...new Set([...list].reverse().flatMap((r) => r.udelej))]);
+  return sendEmail(
+    env,
+    "ops-hub: " + title,
+    `<div style="font:14px/1.5 system-ui,sans-serif">${html}${todo}<p>Nic se nezmění, dokud aktualizaci nepotvrdíš.</p>` +
+      (home ? `<p><a href="${home}">Otevřít ops-hub</a></p>` : "") + "</div>",
+  );
 }
 
 /** Zkušební zpráva do všech zapnutých kanálů. Upozornění ani jejich stav nemění. */

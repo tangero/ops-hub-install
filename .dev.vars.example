@@ -1,3 +1,2 @@
 # Vzor pro tlačítko Deploy to Cloudflare. Skutečné klíče sem nepiš, patří do formuláře nebo do .dev.vars.
 CF_TOKEN=""
-WRITE_TOKEN=""

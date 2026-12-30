@@ -249,12 +249,14 @@ Po úspěšných testech příkaz znovu porovná větev, soubory i nastavení. P
 
 ### Nová verze po instalaci tlačítkem
 
-Tlačítko ti založilo vlastní kopii repozitáře. Jednou týdně se může sama podívat po nové verzi a nabídnout ji jako pull request. Cloudflare ale nesmí zapisovat soubory workflow, proto tenhle krok uděláš jednou ručně:
+Hub se jednou denně podívá, jestli vyšla nová verze. Když ano, ukáže na stránce, co přináší, a jednou ti o ní napíše do zapnutých kanálů. Sám nic nemění. Tlačítko **Co je nového** tě dovede k aktualizaci.
 
-1. Ve svém repozitáři na GitHubu otevři soubor `aktualizace-kopie.yml` a zkopíruj jeho obsah.
-2. Zvol *Add file → Create new file*, jako název napiš `.github/workflows/aktualizace.yml`, vlož obsah a potvrď *Commit changes*.
-3. V *Settings → Actions → General* zapni *Allow GitHub Actions to create and approve pull requests* a ulož.
-4. V záložce *Actions* vyber *Nová verze ops-hubu* a zvol *Run workflow*. Když máš poslední verzi, skončí zeleně a nic nezmění.
+Poprvé je potřeba přípravu aktualizací zapnout, Cloudflare nesmí zapisovat soubory workflow:
+
+1. Ve svém repozitáři na GitHubu v *Settings → Actions → General* zapni *Allow GitHub Actions to create and approve pull requests* a ulož.
+2. V hubu v okně **Co je nového** otevři *Žádná změna tam nečeká → Vlož připravený soubor* a potvrď *Commit changes*. Ručně jde totéž přes *Add file → Create new file*: název `.github/workflows/aktualizace.yml`, obsah ze souboru `aktualizace-kopie.yml`.
+
+Od té chvíle se nové verze připravují každý den samy jako pull request s popisem změn.
 
 Novou verzi nainstaluješ sloučením pull requestu. Cloudflare pak spustí migrace databáze a hub nasadí. Seznam webů, klíče ani databáze se nezmění. Dokud pull request nesloučíš, běží dál původní verze.
 

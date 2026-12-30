@@ -1,5 +1,5 @@
 // Kopie vzniká stejně jako u tlačítka: jeden commit bez historie, bez .github, s vlastním ID databáze.
-import { it as test, expect, beforeEach, afterEach } from "vitest";
+import { it as test, expect, beforeEach, afterEach, vi } from "vitest";
 import { spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,6 +35,8 @@ const config = (id: string, extra = "") =>
 const EMPTY = "00000000-0000-0000-0000-000000000000";
 const MINE = "11111111-2222-4333-8444-555555555555";
 let release = 0;
+const releases = (count: number) =>
+  JSON.stringify([...Array(count).keys()].reverse().map((i) => ({ verze: `2027.1.${i + 1}`, nazev: `Vydání ${i + 1}`, novinky: [`Novinka ${i + 1}`], opravy: [], udelej: [] })));
 const publish = () => {
   git(src, "add", "-A");
   save(src, ".ops-hub-export", `abcdef${release++} security-watch 012abcdef\n` + git(src, "ls-files") + "\n");
@@ -58,6 +60,9 @@ const gh = (code: number, found = 1) => {
   chmodSync(join(dir, "bin/gh"), 0o755);
 };
 
+// Každý test zakládá tři repozitáře, na vytíženém počítači pět sekund nestačí.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "ops-kopie-test-"));
   [src, copy, origin] = ["zdroj", "kopie", "origin.git"].map((n) => join(dir, n));
@@ -66,6 +71,7 @@ beforeEach(() => {
   save(src, SCRIPT, readFileSync(fileURLToPath(new URL("../" + SCRIPT, import.meta.url)), "utf8"));
   save(src, "wrangler.jsonc", config(EMPTY));
   save(src, "README.md", "první\n");
+  save(src, "verze.json", releases(1));
   save(src, "src/stary.ts", "starý\n");
   save(src, ".github/workflows/ci.yml", "ci 1\n");
   publish();
@@ -83,6 +89,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const next = () => {
   save(src, "wrangler.jsonc", config(EMPTY, '  "observability": { "enabled": true },\n'));
   save(src, "README.md", "druhá\n");
+  save(src, "verze.json", releases(3));
   save(src, "migrations/0002_nova.sql", "SELECT 1;\n");
   save(src, ".github/workflows/ci.yml", "ci 2\n");
   rmSync(join(src, "src/stary.ts"));
@@ -105,6 +112,10 @@ it("nabídne novou verzi jako PR a zachová nastavení, úpravy i workflow uživ
   expect(show("wrangler.jsonc")).toBe(config(MINE, '  "observability": { "enabled": true },\n').trim());
   expect(show("README.md")).toBe("druhá");
   expect(show("poznamky.md")).toBe("moje");
+  // V nabídce jsou všechny verze, které kopie přeskočila, a jen ty.
+  const offer = readFileSync(join(dir, "gh.log"), "utf8");
+  expect(offer).toMatch(/Novinka 3[\s\S]*Novinka 2/);
+  expect(offer).not.toContain("Novinka 1");
   const files = git(origin, "ls-tree", "-r", "--name-only", branches()[0]).split("\n");
   expect(files).toContain("migrations/0002_nova.sql");
   expect(files).not.toContain("src/stary.ts");

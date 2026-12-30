@@ -10,6 +10,8 @@ import { runGsc } from "./gsc";
 import { definitionScope } from "./definition-scope";
 import { collectDefinitions } from "./definitions";
 import { sameOriginWrite, author, canRead, loginHint, bearer, pushIdentity, sha256Hex } from "./auth";
+import { handlePasskey, passkeyState } from "./passkey";
+import { checkRelease, releaseState } from "./releases";
 import { applyReport, validateReport, MAX_BODY_BYTES } from "./report";
 import { checkSilence } from "./silence";
 import { channelStates, notificationReport, sendTest } from "./alerts";
@@ -98,6 +100,7 @@ export async function handleFetch(
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response> {
   const url = new URL(req.url);
+  if (sites === null) env = { ...env, PASSKEYS: true };
   if (url.pathname === "/v1/verify") {
     if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
     if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
@@ -118,6 +121,7 @@ export async function handleFetch(
     return json({ results: await sendTest(sites === null ? await withAddress(env) : env) });
   }
   if (url.pathname === "/v1/sites" && sites === null) return handleSites(req, env, ctx);
+  if (/^\/v1\/passkey(?:\/|$)/.test(url.pathname) && sites === null) return handlePasskey(req, env);
   if (url.pathname === "/v1/mcp") return mcp(req, env);
   if (url.pathname === "/v1/report") {
     if (req.method !== "POST") return json({ error: "jen POST" }, 405);
@@ -128,7 +132,9 @@ export async function handleFetch(
     if (finding && req.method === "POST") return writeFinding(req, env, Number(finding[1]));
     if (req.method !== "GET") return json({ error: "jen GET" }, 405);
     if (!(await canRead(req, env)))
-      return json({ error: "nepřihlášen", hint: sites === null ? loginHint(req, env) : null }, 401);
+      return sites === null
+        ? json({ error: "nepřihlášen", hint: loginHint(req, env), key: (env.WRITE_TOKEN ?? "").length >= 32 || !!env.READ_TOKEN, passkey: await passkeyState(req, env) }, 401)
+        : json({ error: "nepřihlášen", hint: null }, 401);
     if (url.pathname === "/v1/monitoring") {
       // Stránka čte měření po každém přihlášení. Adresu smí určit jen ověřený správce.
       if (sites === null && (await author(req, env))) await rememberAddress(env, url.origin);
@@ -137,7 +143,9 @@ export async function handleFetch(
         // Nečitelný seznam nesmí skrýt stav měření, chybu ukáže úloha registry.
         sites === null ? siteList(env.DB).catch(() => null) : null,
       ]);
-      return json({ ...state, sites: list, channels: channelStates(env) });
+      // Vlastní hub autorů se vydává jinak, nové verze v něm nemají co nabízet.
+      const release = sites === undefined ? null : await releaseState(env, sites === null).catch(() => null);
+      return json({ ...state, sites: list, channels: channelStates(env), release });
     }
     if (url.pathname === "/v1/findings" || url.pathname === "/v1/changes") {
       const cursor = url.searchParams.get("since");
@@ -343,6 +351,8 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
         await verifyCredentials(env, now);
         return "Kontrola klíčů proběhla.";
       })),
+    // Neodeslaná zpráva o nové verzi se zopakuje, dohled nad hubem se kvůli ní ozvat nesmí.
+    sites === undefined || verify || (await runJob(env, "release", now, DAY_MS, () => checkRelease(env, now))) || true,
     await runJob(env, "silence", now, 0, async () => {
       const expiring=await checkExpirations(env,now);
       return `${await checkSilence(env.DB, now)} změn, ${expiring} končících klíčů`;

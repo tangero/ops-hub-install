@@ -46,6 +46,8 @@ function assets() {
     ["/hub.css", ["text/css", read("public/hub.css") + css]],
     ["/app.js", ["text/javascript", read("public/app.js")]],
     ["/questions.js", ["text/javascript", read("public/questions.js")]],
+    ["/passkey.js", ["text/javascript", read("public/passkey.js")]],
+    ["/releases.js", ["text/javascript", read("public/releases.js")]],
     ["/work.js", ["text/javascript", read("public/work.js")]],
     ["/ukazka.js", ["text/javascript", read("scripts/ukazka-klient.js")]],
   ]);

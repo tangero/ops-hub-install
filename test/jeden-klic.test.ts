@@ -105,7 +105,7 @@ it("účet čte vlastní cron po jedné úloze, hlídání webů se ho netýká"
   const env = fresh();
   const main = await run(env);
   for (const job of ["inventory", "ai", "cloudflare"]) expect(main).not.toHaveProperty(job);
-  expect(calls.filter((c) => !c.endsWith("/tokens/verify"))).toEqual([]);
+  expect(calls.filter((c) => !/\/(?:tokens\/verify|verze\.json)$/.test(c))).toEqual([]);
   expect(Object.keys(await run(env, ACCOUNT_CRON))).toContain("inventory");
   const second = await run(env, ACCOUNT_CRON);
   expect(second.ai).toMatchObject({ last_ok: 1, last_message: expect.stringContaining("není kde měřit") });
@@ -156,6 +156,6 @@ it("odkaz na klíč žádá jen čtení a je stejný ve formuláři tlačítka",
   expect(rights).toHaveLength(8);
   expect(rights.every((r: { type: string }) => r.type === "read")).toBe(true);
   const { bindings } = JSON.parse(readFileSync("package.json", "utf8")).cloudflare;
-  expect(Object.keys(bindings)).toEqual(["CF_TOKEN", "WRITE_TOKEN"]);
+  expect(Object.keys(bindings)).toEqual(["CF_TOKEN"]);
   expect(bindings.CF_TOKEN.description).toContain(`(${link})`);
 });

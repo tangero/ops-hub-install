@@ -523,6 +523,7 @@ async function refreshWork(overview, sequence) {
     // Výsledek zkoušky patří k nastavení, se kterým proběhla.
     if (JSON.stringify(next) !== JSON.stringify(channelList)) $("#testResult").replaceChildren();
     channelList = next;
+    showRelease(results[1].value.release ?? null);
   }
   showSiteTools();
   const unavailable = ["nálezy a změny", "měření"].filter((_, i) => results[i].status === "rejected");
@@ -1264,11 +1265,14 @@ $("#access").onclick = () => {
     panel.close();
     load();
   };
+  const devices = el("div", { id: "devices" });
+  const byKey = el("div", {}, paragraph("Klíč zůstane v paměti této stránky do jejího zavření nebo obnovení."), form);
+  showDevices(devices, byKey);
   showPanel(
     "Přístup k hubu",
     paragraph(writable ? "Můžeš zapisovat změny nálezů ve vlastní databázi." : "Používáš přístup jen pro čtení."),
-    paragraph("Klíč zůstane v paměti této stránky do jejího zavření nebo obnovení."),
-    form,
+    devices,
+    byKey,
     accessKey
       ? button("Zapomenout klíč", () => {
           accessKey = "";

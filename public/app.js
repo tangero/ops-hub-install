@@ -573,12 +573,16 @@ async function api(path, body) {
     accessKey = "";
     $("#meta").textContent = "Pro zobrazení dat se přihlas.";
     $("#login").style.display = "flex";
+    $("#passkey").hidden = true;
     $("#workspace").hidden = true;
     $("#access").hidden = true;
     if ($("#inspector").open) $("#inspector").close();
     const ended = accessVersion;
-    const hint = (await r.json().catch(() => null))?.hint;
-    if (hint && ended === accessVersion) $("#meta").textContent = hint;
+    const answer = await r.json().catch(() => null);
+    if (ended === accessVersion) {
+      if (answer?.passkey) offerPasskey(answer);
+      if (answer?.hint) $("#meta").textContent = answer.hint;
+    }
     throw new Error("Pro zobrazení dat se přihlas.");
   }
   if (!r.ok) {
@@ -608,6 +612,7 @@ async function load() {
     const o = await api("/v1/overview");
     if (sequence !== loadSequence) return;
     $("#login").style.display = "none";
+    $("#passkey").hidden = true;
     $("#workspace").hidden = false;
     $("#access").hidden = false;
     await refreshWork(o, sequence);

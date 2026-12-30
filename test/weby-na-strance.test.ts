@@ -109,10 +109,12 @@ it("při neúspěšném přihlášení řekne proč, ale jen v kopii z tlačítk
     expect(r.status).toBe(401);
     return ((await r.json()) as { hint: string | null }).hint;
   };
-  expect(await hint(null, null, { WRITE_TOKEN: "" })).toContain("nemá přihlašovací klíč");
+  // Bez zadaného klíče stránka nabídne passkey, o WRITE_TOKEN se nezmiňuje.
+  expect(await hint(null, null, { WRITE_TOKEN: "" })).toBeNull();
+  expect(await hint(null, null, { WRITE_TOKEN: "heslo" })).toBeNull();
   // I správně opsaný krátký klíč zůstane odmítnutý.
   expect(await hint("heslo", null, { WRITE_TOKEN: "heslo" })).toContain("příliš krátký");
-  expect(await hint("sest nahodnych slov oddelenych mezerami x", null, { WRITE_TOKEN: "sest nahodnych slov oddelenych mezerami x" })).toContain("mezeru");
+  expect(await hint("sest", null, { WRITE_TOKEN: "sest nahodnych slov oddelenych mezerami x" })).toContain("mezeru");
   expect(await hint("x", null, { WRITE_TOKEN: WRITE, MCP_TOKEN: WRITE })).toContain("stejný jako");
   expect(await hint("x", null, { WRITE_TOKEN: WRITE })).toContain("nesouhlasí");
   expect(await hint(null, null, { WRITE_TOKEN: WRITE })).toBeNull();

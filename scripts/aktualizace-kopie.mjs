@@ -93,9 +93,28 @@ function push(branch, commit) {
   if (attempt(() => git("push", "origin", `${commit}:refs/heads/${branch}`)) === null)
     stop("GitHub odmítl uložit větev s novou verzí. Zkontroluj, že workflow má contents: write.");
 }
-function propose(branch, base) {
+/** Co nové verze přinášejí, od nejnovější po tu, kterou kopie má. Bez čitelného popisu se aktualizace jen nabídne bez něj. */
+function notes(from, to) {
+  const read = (revision) => attempt(() => JSON.parse(git("show", revision + ":verze.json")));
+  const list = read(to);
+  if (!Array.isArray(list)) return [];
+  const mine = read(from)?.[0]?.verze;
+  const end = list.findIndex((r) => r.verze === mine);
+  const part = (title, items) => (items?.length ? ["", `**${title}**`, ...items.map((t) => "- " + t)] : []);
+  const skipped = list.slice(0, end < 0 ? 1 : end);
+  const todo = [...new Set([...skipped].reverse().flatMap((r) => r.udelej ?? []))];
+  return [
+    mine ? `Z verze ${mine} na ${list[0].verze}.` : `Na verzi ${list[0].verze}.`,
+    "",
+    ...skipped.flatMap((r) => [`## ${r.verze} · ${r.nazev}`, ...part("Nově", r.novinky), ...part("Opraveno", r.opravy), ""]),
+    ...part("Co po aktualizaci udělat", todo),
+    "",
+  ];
+}
+function propose(branch, base, from, to) {
   const body = [
-    "Nová verze ops-hubu. Po sloučení ji Cloudflare sám nasadí, předtím spustí migrace databáze.",
+    ...notes(from, to),
+    "Po sloučení ji Cloudflare sám nasadí, předtím spustí migrace databáze.",
     "",
     "Seznam webů, klíče a nastavení v Cloudflare zůstanou. Jméno hubu a databáze ve `wrangler.jsonc` se nezměnily.",
     "",
@@ -129,13 +148,13 @@ function update() {
   if (git("ls-remote", "--heads", "origin", "refs/heads/" + branch)) {
     // Větev bez PR zůstane, když GitHub založení PR napoprvé nedovolil. Zavřený PR znovu neotvíráme.
     const list = ["pr", "list", "--head", branch, "--state", "all", "--json", "number", "--jq", "length"];
-    if (attempt(() => exec("gh", list)) === "0") return propose(branch, main);
+    if (attempt(() => exec("gh", list)) === "0") return propose(branch, main, base, target);
     return console.log(`Tahle verze už byla nabídnutá ve větvi ${branch}.`);
   }
   const tree = withGithub(merge(base, target));
   if (identity(tree) !== identity("HEAD")) stop("Nová verze by změnila jméno hubu nebo databázi. Nic se nezměnilo.");
   push(branch, git("commit-tree", tree, "-p", "HEAD", "-m", "Nová verze ops-hubu"));
-  propose(branch, main);
+  propose(branch, main, base, target);
 }
 
 try {

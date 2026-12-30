@@ -6,6 +6,9 @@ export interface Env {
   /** Registr a security-watch na GitHubu. Instalace se seznamem ve weby.yml je nemá. */
   REGISTRY_REPO?: string;
   REGISTRY_PATH?: string;
+  /** Jen kopie z tlačítka, nastavuje ji handleFetch. Proměnná od uživatele je vždy text, zapnout ji tedy nejde. */
+  PASSKEYS?: true;
+  COPY_REPO?: string; // repozitář kopie z tlačítka, doplní ho scripts/wrangler.mjs při nasazení
   READ_TOKEN?: string;
   WRITE_TOKEN?: string; // samostatný klíč jen pro správu nálezů ve vlastní D1
   ACCESS_WRITERS?: string; // výslovný seznam účtů vlastníků

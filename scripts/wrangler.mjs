@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Wrangler se správným nastavením: `npm run wrangler -- secret put NAZEV`, `npm run dev`, `npm run deploy`.
 // V kopii z tlačítka Deploy to Cloudflare spustí `deploy` nejdřív migrace, volá ho tam Workers Builds.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { hasLocalConfig, wranglerArgs } from "./konfigurace.mjs";
 
 const argv = process.argv.slice(2);
@@ -20,4 +20,14 @@ const button = argv[0] === "deploy" && !hasLocalConfig();
 if (button && argv.length > 1) console.log("S přepínači se migrace nespouštějí, případně je pusť sám.");
 // Bez vstupu se Wrangler neptá. Po odmítnutí by skončil úspěchem a nasadil by se hub bez migrací.
 const failed = button && argv.length === 1 ? await run(["d1", "migrations", "apply", "DB", "--remote"], "ignore") : 0;
-process.exitCode = failed || (await run(argv));
+/** Adresa kopie na GitHubu do odkazů na aktualizaci. V adrese může být přístupový klíč, bereme jen vlastníka a jméno. */
+function copyRepo() {
+  try {
+    const url = execFileSync("git", ["remote", "get-url", "origin"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return /github\.com[/:]([\w-]+\/[\w.-]+?)(?:\.git)?\/?\s*$/.exec(url)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+const repo = button && argv.length === 1 ? copyRepo() : null;
+process.exitCode = failed || (await run(repo ? [...argv, "--var", "COPY_REPO:" + repo] : argv));

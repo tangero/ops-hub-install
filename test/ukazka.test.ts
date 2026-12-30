@@ -20,7 +20,14 @@ it("ukázka po ukončení zapomene stav a nabízí pouze místní zkušební fun
       const page = await fetch(base);
       expect(page.headers.get("content-security-policy")).toContain("connect-src 'self'");
       expect(page.headers.get("cache-control")).toBe("no-store");
-      expect(await page.text()).toContain("Místní ukázka");
+      const html = await page.text();
+      expect(html).toContain("Místní ukázka");
+      // Každý skript stránky musí ukázka opravdu vydat.
+      for (const [, src] of html.matchAll(/<script[^>]* src="([^"]+)"/g)) {
+        const script = await fetch(base + src);
+        await script.body?.cancel();
+        expect(script.status, src).toBe(200);
+      }
       const post = async (path: string, origin = base) => {
         const r = await fetch(base + path, {
           method: "POST",

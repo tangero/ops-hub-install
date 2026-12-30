@@ -1,10 +1,13 @@
-# Pro hub nainstalovaný tlačítkem Deploy to Cloudflare. Vlož do svého repozitáře
+# Pro hub nainstalovaný tlačítkem Deploy to Cloudflare. Hub ti ho nabídne vložit do tvého repozitáře
 # jako .github/workflows/aktualizace.yml, Cloudflare tam soubory workflow zapsat nesmí.
 name: Nová verze ops-hubu
 on:
   schedule:
-    - cron: "17 5 * * 1"
+    - cron: "17 5 * * *"
   workflow_dispatch:
+  # Po vložení souboru se spustí hned.
+  push:
+    paths: [".github/workflows/aktualizace.yml"]
 permissions:
   contents: write
   pull-requests: write

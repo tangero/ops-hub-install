@@ -1,0 +1,18 @@
+[
+  {
+    "verze": "2026.12.30",
+    "nazev": "Přihlášení otiskem prstu, e-maily přes Cloudflare a nové verze",
+    "novinky": [
+      "Do hubu z tlačítka se přihlásíš přes passkey: otiskem prstu, obličejem nebo PINem.",
+      "Při instalaci zadáš jediný klíč. Heslo WRITE_TOKEN už není potřeba.",
+      "Upozornění můžou chodit e-mailem přes Cloudflare, bez další služby.",
+      "Hub jednou denně zjistí, jestli vyšla nová verze, ukáže, co přináší, a jednou tě na ni upozorní.",
+      "Aktualizaci potvrdíš na GitHubu. Weby, klíče i historie zůstanou."
+    ],
+    "opravy": [],
+    "udelej": [
+      "Při prvním otevření hubu vlož klíč z pole CF_TOKEN a vytvoř si passkey.",
+      "Chceš-li e-maily, nastav je na kartě Měření."
+    ]
+  }
+]

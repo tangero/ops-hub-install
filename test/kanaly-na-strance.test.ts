@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { makeDb } from "./d1-shim";
 import { channelStates } from "../src/alerts";
@@ -18,8 +19,13 @@ it("rozliší vypnutý, neúplný a zapnutý kanál", () => {
     slack: { invalid: ["SLACK_WEBHOOK"] },
   });
   const addresses = { ALERT_EMAIL_FROM: "a@example.org", ALERT_EMAIL_TO: "b@example.org" };
-  expect(states(addresses).email).toEqual(["RESEND_API_KEY"]);
+  expect(states(addresses).email).toEqual(["vazba EMAIL"]);
   expect(states({ ...addresses, EMAIL }).email).toBe("on");
+});
+it("šablona tlačítka má vazbu pro e-maily a stránka Resend nenabízí", () => {
+  const template = readFileSync(existsSync("instalace") ? "instalace/wrangler.jsonc" : "wrangler.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "");
+  expect(JSON.parse(template).send_email).toEqual([{ name: "EMAIL" }]);
+  expect(readFileSync("public/index.html", "utf8")).not.toMatch(/resend/i);
 });
 it("stránka dostane názvy nastavení, ne jejich hodnoty, a jen po přihlášení", async () => {
   const secret = "https://hooks.slack.com/services/a/b/tajne";

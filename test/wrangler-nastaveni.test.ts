@@ -40,6 +40,14 @@ it("kopie z tlačítka před každým nasazením spustí migrace přes vazbu a p
   writeFileSync(path("chyba"), "");
   expect(run("deploy")).toEqual({ status: 3, calls: [migrations] });
 });
+it("adresu kopie na GitHubu předá hubu bez přihlašovacích údajů", () => {
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: dir });
+  git("init", "-q");
+  git("remote", "add", "origin", "https://pristup@github.com/nekdo/muj-hub.git");
+  expect(run("deploy").calls[1]).toBe("deploy --var COPY_REPO:nekdo/muj-hub");
+  git("remote", "set-url", "origin", "https://gitlab.com/nekdo/muj-hub.git");
+  expect(run("deploy").calls[1]).toBe("deploy");
+});
 it("s místním wrangler.toml se jen nasadí a každý příkaz dostane toto nastavení", () => {
   writeFileSync(path("wrangler.toml"), "");
   expect(run("deploy").calls).toEqual(["deploy --config wrangler.toml"]);

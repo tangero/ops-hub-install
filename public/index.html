@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="/hub.css" />
     <script defer src="/app.js"></script>
     <script defer src="/questions.js"></script>
+    <script defer src="/passkey.js"></script>
+    <script defer src="/releases.js"></script>
     <script defer src="/work.js"></script>
   </head>
   <body>
@@ -36,6 +38,33 @@
       </div>
     </header>
     <main class="frame">
+      <section id="passkey" hidden>
+        <div id="passkeyLogin">
+          <h2>Přihlášení</h2>
+          <p>Potvrď se otiskem prstu, obličejem nebo PINem zařízení.</p>
+          <button type="button" class="primary" id="usePasskey">Přihlásit přes passkey</button>
+          <button type="button" class="link" id="otherDevice">Na tomhle zařízení passkey nemám</button>
+        </div>
+        <form id="passkeySetup">
+          <h2>Vytvoř si přihlášení</h2>
+          <p>
+            Vlož klíč, který jsi při instalaci zadal do pole <code>CF_TOKEN</code>. Hub si tak ověří, že ti patří. Pak už se
+            budeš přihlašovat jen otiskem prstu, obličejem nebo PINem.
+          </p>
+          <label for="ownerCode">Klíč pro Cloudflare</label>
+          <input id="ownerCode" type="password" required autocomplete="off" maxlength="512" />
+          <button class="primary">Vytvořit passkey</button>
+          <details>
+            <summary>Klíč už nemám</summary>
+            <p>
+              V Cloudflare otevři <strong>My Profile → API Tokens</strong>, u klíče Ops hub zvol <strong>Roll</strong> a nový
+              klíč zkopíruj. Pak otevři Worker hubu, <strong>Settings → Variables and Secrets</strong>, vlož ho do
+              <code>CF_TOKEN</code> a použij ho i tady.
+            </p>
+          </details>
+        </form>
+        <p id="passkeyResult" class="err" role="alert" hidden></p>
+      </section>
       <form id="login">
         <label for="token">Přístupový klíč</label>
         <input id="token" type="password" placeholder="Klíč pro čtení nebo správu" required autocomplete="off" />
@@ -50,6 +79,11 @@
         </nav>
         <p id="loadError" role="alert" hidden></p>
         <div id="banner" hidden></div>
+        <div id="release" hidden>
+          <strong id="releaseTitle"></strong>
+          <span id="releaseName"></span>
+          <button type="button" class="link" id="openRelease">Co je nového</button>
+        </div>
         <div id="silent" hidden>
           <strong>Hub tě na výpadek neupozorní</strong>
           <span>Není zapnutý žádný kanál, kam by zprávu poslal.</span>
@@ -105,6 +139,21 @@
               <summary>Jak upozornění nastavit</summary>
               <p>Vyber si jeden kanál a připrav si jeho hodnoty.</p>
               <dl>
+                <dt>E-mail</dt>
+                <dd>
+                  Potřebuješ doménu s DNS u Cloudflare. V
+                  <a href="https://dash.cloudflare.com/?to=/:account/email-service/sending" target="_blank" rel="noreferrer"
+                    >Email Sending</a
+                  >
+                  zvol Onboard Domain a zadej subdoménu, třeba <code>hub.tvojedomena.cz</code>. Ostatní pošta se tak
+                  nezmění. V
+                  <a href="https://dash.cloudflare.com/?to=/:account/email-service/routing" target="_blank" rel="noreferrer"
+                    >Email Routing</a
+                  >
+                  přidej v Destination Addresses svoji adresu a potvrď ji v e-mailu, který ti přijde. Pak je posílání zdarma.
+                  <code>ALERT_EMAIL_FROM</code> je odesílatel, třeba <code>hub@hub.tvojedomena.cz</code>,
+                  <code>ALERT_EMAIL_TO</code> tvoje potvrzená adresa. Víc adres odděl čárkou.
+                </dd>
                 <dt>Telegram</dt>
                 <dd>
                   Napiš účtu @BotFather příkaz <code>/newbot</code>, dostaneš <code>TELEGRAM_BOT_TOKEN</code>. Novému
@@ -121,12 +170,6 @@
                   aplikaci, zapni Incoming Webhooks a přidej webhook do kanálu. Jeho adresa je
                   <code>SLACK_WEBHOOK</code>.
                 </dd>
-                <dt>E-mail přes Resend</dt>
-                <dd>
-                  Na <a href="https://resend.com/domains" target="_blank" rel="noreferrer">resend.com</a> ověř svoji
-                  doménu a vytvoř klíč <code>RESEND_API_KEY</code>. <code>ALERT_EMAIL_FROM</code> je odesílatel na této
-                  doméně, <code>ALERT_EMAIL_TO</code> příjemce. Víc adres odděl čárkou.
-                </dd>
               </dl>
               <p>Hodnoty ulož u Cloudflare, na téhle stránce se nezadávají:</p>
               <ol>
@@ -142,6 +185,10 @@
               </ol>
             </details>
           </section>
+          <p id="version" hidden>
+            <span id="versionText"></span>
+            <button type="button" class="link" id="openHistory">Co je nového</button>
+          </p>
           <div class="heading"><h2>Co se podařilo změřit</h2></div>
           <div id="coverage"></div>
           <details class="jobs">

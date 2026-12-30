@@ -35,6 +35,7 @@ export function timingSafeEqual(a: string, b: string): boolean {
  */
 export async function canRead(req: Request, env: Env): Promise<boolean> {
   const tok = bearer(req);
+  if (!tok && (await session(req, env))) return true;
   if (tok && validWriteToken(tok, env)) return true;
   if (tok && env.READ_TOKEN && env.READ_TOKEN !== env.MCP_TOKEN && timingSafeEqual(tok, env.READ_TOKEN)) return true;
   const jwt = req.headers.get("Cf-Access-Jwt-Assertion");
@@ -80,7 +81,13 @@ async function accessKey(team: string, kid: string) {
   return keys.find((k) => k.kid === kid);
 }
 
-function b64urlDecode(s: string): Uint8Array<ArrayBuffer> {
+export const b64urlEncode = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+
+export function b64urlDecode(s: string): Uint8Array<ArrayBuffer> {
   const pad = s.length % 4 === 2 ? "==" : s.length % 4 === 3 ? "=" : "";
   const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
   const out = new Uint8Array(bin.length);
@@ -134,6 +141,22 @@ export async function verifyAccessJwt(jwt: string, teamDomain: string, aud: stri
   }
 }
 
+export const SESSION_COOKIE = "__Host-ops_hub";
+/** Přihlášení přes passkey. Vrátí označení passkey (nebo otisk přihlášení), odebraná passkey ho hned ukončí. */
+export async function session(req: Request, env: Env, hash = false): Promise<string | null> {
+  // Po přechodu na instalaci z terminálu se stejnou databází nesmí staré přihlášení dál platit.
+  if (env.PASSKEYS !== true) return null;
+  const token = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([\\w-]{43})(?:;|$)`).exec(req.headers.get("Cookie") ?? "")?.[1];
+  if (!token) return null;
+  const otisk = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    "SELECT p.id FROM sessions s JOIN passkeys p ON p.id=s.passkey_id WHERE s.token_sha256=? AND s.expires_at>?",
+  )
+    .bind(otisk, Date.now())
+    .first<{ id: string }>();
+  return row ? (hash ? otisk : row.id) : null;
+}
+
 function validWriteToken(token: string, env: Env) {
   const write = env.WRITE_TOKEN;
   return (
@@ -145,11 +168,12 @@ function validWriteToken(token: string, env: Env) {
   );
 }
 
-/** Proč se nejde přihlásit do kopie z tlačítka. Klíč v ní nastavuje člověk ve formuláři, ne instalátor. */
+/** Proč neprošel klíč v kopii z tlačítka. Bez zadaného klíče stránka nabídne passkey. */
 export function loginHint(req: Request, env: Env): string | null {
   const where = "V Cloudflare otevři Worker hubu, Settings, Variables and Secrets";
   const write = env.WRITE_TOKEN;
-  if (!write) return `Hub nemá přihlašovací klíč. ${where} a přidej secret WRITE_TOKEN, náhodných aspoň 32 znaků.`;
+  if (!bearer(req)) return null;
+  if (!write) return "Klíč nesouhlasí.";
   if (write.length < 32)
     return `Klíč WRITE_TOKEN je příliš krátký, hub ho proto nepřijímá. ${where} a nahraď ho náhodným klíčem o aspoň 32 znacích.`;
   // Klíč putuje v hlavičce požadavku, ta mezery ani diakritiku nepřenese.
@@ -157,13 +181,14 @@ export function loginHint(req: Request, env: Env): string | null {
     return `Klíč WRITE_TOKEN obsahuje mezeru nebo znak s diakritikou, přihlásit se s ním nejde. ${where} a nahraď ho klíčem bez nich.`;
   if (write === env.READ_TOKEN || write === env.MCP_TOKEN)
     return `Klíč WRITE_TOKEN je stejný jako klíč pro čtení nebo MCP, hub ho proto nepřijímá. ${where} a nastav každému jiný.`;
-  return bearer(req) ? "Klíč nesouhlasí. Zadej hodnotu WRITE_TOKEN, kterou sis uložil při instalaci." : null;
+  return "Klíč nesouhlasí. Zadej hodnotu WRITE_TOKEN, kterou máš uloženou u Workeru.";
 }
 
 /** Identita pro audit pochází z podepsaných údajů. Držitel čtecího klíče a služba zapisovat nesmějí. */
 export async function author(req: Request, env: Env): Promise<string | null> {
   const tok = bearer(req);
   if (tok) return validWriteToken(tok, env) ? "vlastník (klíč)" : null;
+  if (await session(req, env)) return "vlastník (passkey)";
   const jwt = req.headers.get("Cf-Access-Jwt-Assertion");
   if (
     !jwt ||

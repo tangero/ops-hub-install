@@ -72,7 +72,7 @@ describe("hub bez GitHubu a security-watch", () => {
 
   it("první běh projde celý, souhrn nehlásí chybějící bezpečnost", async () => {
     expect(await handleScheduled(env, T0, "weby:\n  - name: a.cz\n")).toBe(true);
-    expect(urls).toEqual(["https://a.cz/", "https://api.resend.com/emails"]);
+    expect(urls.filter((u) => !u.endsWith("/verze.json"))).toEqual(["https://a.cz/", "https://api.resend.com/emails"]);
     expect(mails[0].subject).toBe("ops-hub 27. 12.: kontroly bez hlášených problémů");
     expect(mails[0].html).not.toContain("security-watch");
     const o = await overview(env.DB, T0);

@@ -21,7 +21,8 @@ async function freePort() {
   return port;
 }
 const port = await freePort(),
-  base = "http://127.0.0.1:" + port,
+  // Passkey potřebuje doménu, na samotné IP adrese ji prohlížeč nevytvoří.
+  base = "http://localhost:" + port,
   temp = mkdtempSync(join(tmpdir(), "ops-hub-weby-")),
   output = process.env.SNIMKY ? resolve(process.env.SNIMKY) : temp,
   cfg = join(temp, "wrangler.json"),
@@ -144,6 +145,29 @@ try {
       assert.equal(await reader.locator("#testAlerts").isVisible(), false);
       await reader.context().close();
     }
+    // Nová verze: pruh, popis a odkazy na GitHub.
+    await page.route("**/v1/monitoring", async (r) => {
+      const response = await r.fetch(),
+        body = await response.json();
+      const next = { verze: "2099.1.2", nazev: "Zkušební verze", novinky: ["Něco <b>nového</b>."], opravy: ["Něco opraveného."], udelej: ["Nic zvláštního."] };
+      await r.fulfill({ response, json: { ...body, release: { ...body.release, waiting: [next, { ...next, verze: "2099.1.1", udelej: ["Dřívější krok."] }], repo: "ukazka/ops-hub" } } });
+    }, { times: 1 });
+    await page.click("#refresh");
+    await page.getByText("Je tu nová verze").waitFor();
+    await fits("verze-pruh");
+    await page.click("#openRelease");
+    await page.getByText("Něco <b>nového</b>.").first().waitFor();
+    assert.deepEqual(await page.locator("#content .todo li").allInnerTexts(), ["Dřívější krok.", "Nic zvláštního."]);
+    assert.equal(await page.getByRole("link", { name: "Aktualizovat na GitHubu" }).getAttribute("href"), "https://github.com/ukazka/ops-hub/pulls");
+    await fits("verze-popis");
+    await page.click("#close");
+    await page.click("#refresh");
+    await page.locator("#release").waitFor({ state: "hidden" });
+    await page.click('[data-view="health"]');
+    await page.click("#openHistory");
+    await page.getByRole("heading", { name: "Co je nového" }).waitFor();
+    await page.click("#close");
+    await page.click('[data-view="sites"]');
     await page.click("#editSites");
     await page.getByRole("button", { name: "Odebrat", exact: true }).click();
     await fits("odebrat");
@@ -154,8 +178,68 @@ try {
     assert.equal(await page.locator("#matrix").isVisible(), false);
     await page.context().close();
   }
+  // Passkey: virtuální zařízení v prohlížeči, první nastavení, odhlášení, přihlášení a další zařízení.
+  for (const width of [1440, 390]) {
+    const context = await browser.newContext({ locale: "cs-CZ", viewport: { width, height: 865 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    await page.goto(base);
+    if (width === 390) {
+      await page.getByRole("button", { name: "Přihlásit přes passkey" }).waitFor();
+      await page.screenshot({ path: join(output, "passkey-prihlaseni-390.png") });
+      await page.click("#otherDevice");
+    }
+    await page.fill("#ownerCode", "spatny-klic");
+    await page.click("#passkeySetup .primary");
+    await page.getByText("Klíč nesouhlasí.").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await page.screenshot({ path: join(output, `passkey-nastaveni-${width}.png`), fullPage: true });
+    await page.fill("#ownerCode", write);
+    await page.click("#passkeySetup .primary");
+    await page.locator("#workspace").waitFor();
+    await page.getByText("Režim správce", { exact: true }).waitFor();
+    // Přihlášení přežije obnovení stránky a skript ho nepřečte.
+    await page.reload();
+    await page.locator("#addSite").waitFor();
+    assert.equal(await page.evaluate(() => document.cookie), "");
+    await page.click("#access");
+    await page.locator("#devices li").first().waitFor();
+    assert.equal(await page.getByRole("button", { name: "Použít klíč" }).isVisible(), false);
+    await page.screenshot({ path: join(output, `passkey-zarizeni-${width}.png`) });
+    await page.getByRole("button", { name: "Přidat passkey na tomhle zařízení" }).click();
+    await page.getByText("Tohle zařízení už passkey k hubu má.").waitFor();
+    await page.getByRole("button", { name: "Odhlásit" }).click();
+    await page.getByRole("button", { name: "Přihlásit přes passkey" }).click();
+    await page.locator("#addSite").waitFor();
+    if (width === 390) {
+      await page.click("#access");
+      await page.getByRole("button", { name: "Odebrat", exact: true }).click();
+      await page.getByRole("button", { name: "Opravdu odebrat?" }).click();
+      await page.waitForFunction(() => document.querySelectorAll("#devices li").length === 1);
+    }
+    // Odhlásit musí jít, i když se zbytek nenačte. Přihlášenému jen pro čtení zůstane pole pro klíč.
+    if (width === 1440) {
+      await page.route("**/v1/passkey", (r) => r.fulfill({ status: 500, json: { error: "chyba" } }), { times: 1 });
+      await page.click("#access");
+      await page.getByRole("button", { name: "Odhlásit" }).click();
+      await page.getByRole("button", { name: "Přihlásit přes passkey" }).waitFor();
+      await page.fill("#token", read);
+      await page.click("#login button");
+      await page.getByText("Jen čtení", { exact: true }).waitFor();
+      await page.click("#access");
+      await page.getByRole("button", { name: "Použít klíč" }).waitFor();
+      assert.equal(await page.locator("#devices li").count(), 0);
+    }
+    await context.close();
+  }
   assert.deepEqual(errors, []);
-  console.log("Ověřeno přidání, první měření a odebrání webu, stav upozornění a zkušební zpráva v šířce 1440 a 390 px.");
+  console.log("Ověřeno přidání, první měření a odebrání webu, stav upozornění, zkušební zpráva a přihlášení přes passkey v šířce 1440 a 390 px.");
 } finally {
   await browser?.close();
   if (server && server.exitCode === null) {
