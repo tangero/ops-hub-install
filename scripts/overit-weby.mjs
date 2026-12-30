@@ -164,6 +164,27 @@ try {
     await page.click("#refresh");
     await page.locator("#release").waitFor({ state: "hidden" });
     await page.click('[data-view="health"]');
+    const listed = await page.evaluate(async () => (await api("/v1/monitoring")).release);
+    let answer = { status: 502, json: { error: "Seznam verzí se nepodařilo načíst." } };
+    await page.route("**/v1/release", (r) => r.fulfill(answer));
+    await page.click("#checkRelease");
+    await page.locator("#releaseResult.err", { hasText: "nepodařilo načíst" }).waitFor();
+    answer = { json: { release: { ...listed, checked_at: "2099-01-01T10:00:00Z", waiting: [] } } };
+    await page.click("#checkRelease");
+    await page.locator("#versionText", { hasText: "novější není (zjištěno 1. 1. 2099" }).waitFor();
+    await fits("verze-kontrola");
+    const found = { verze: "2099.1.3", nazev: "Nalezená ručně", novinky: ["Něco."], opravy: [], udelej: [] };
+    answer = { json: { release: { ...listed, waiting: [found], repo: "ukazka/ops-hub" } } };
+    await page.click("#checkRelease");
+    await page.getByRole("heading", { name: "2099.1.3 · Nalezená ručně" }).waitFor();
+    await page.getByText("Žádná změna tam nečeká").click();
+    assert.equal(
+      await page.getByRole("link", { name: "přípravu aktualizací" }).getAttribute("href"),
+      "https://github.com/ukazka/ops-hub/actions/workflows/aktualizace.yml",
+    );
+    await page.click("#close");
+    await page.click("#refresh");
+    await page.locator("#release").waitFor({ state: "hidden" });
     await page.click("#openHistory");
     await page.getByRole("heading", { name: "Co je nového" }).waitFor();
     await page.click("#close");

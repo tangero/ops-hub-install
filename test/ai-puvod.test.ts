@@ -21,6 +21,7 @@ async function read({
   omitList = false,
   redirected = false,
   extraProbe = false,
+  reads = 100,
 }: {
   groups?: unknown[];
   probes?: unknown[];
@@ -30,6 +31,7 @@ async function read({
   omitList?: boolean;
   redirected?: boolean;
   extraProbe?: boolean;
+  reads?: number;
 } = {}) {
   const db = makeDb();
   await syncRegistry(db, parseSites("weby:\n  - name: example.org\n    id: demo"), now);
@@ -45,8 +47,8 @@ async function read({
         total: [{ count: 5000, confidence: { count: { sampleSize: 5000 } } }],
         probes: [],
         all: aliases.map((userAgent) => ({
-          count: 100,
-          confidence: { count: { sampleSize: 100 } },
+          count: reads,
+          confidence: { count: { sampleSize: reads } },
           dimensions: { date: "2026-12-29", userAgent, edgeResponseStatus: 200 },
         })),
       });
@@ -141,6 +143,14 @@ describe("Původ požadavků AI robotů", () => {
     expect(r.src?.missing).toMatch(/původ|adres/);
     expect(r.lines).toContain("původ nelze ověřit");
     expect(r.lines).not.toMatch(/shoda adres \d/);
+  });
+  it("robot s pár návštěvami, který z rozpisu adres vypadl, není mezera v měření", async () => {
+    const few = await read({ groups: [], reads: 5 });
+    expect(few.src?.first_result).toBe("ok");
+    expect(few.lines).toContain("GPTBot: 5, původ nelze ověřit");
+    expect((await read({ groups: [], reads: 50 })).src?.first_result).toBe("partial");
+    // Nedostupný seznam adres mezerou zůstává i u malého počtu.
+    expect((await read({ omitList: true, reads: 5 })).src?.missing).toContain("seznam adres");
   });
   it("robot bez podporovaného seznamu zůstává rozpoznán podle jména", async () => {
     const r = await read({ groups: [], aliases: ["Bytespider"] });

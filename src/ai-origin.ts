@@ -92,6 +92,10 @@ export interface OriginSummary {
   missing: string;
 }
 
+// Rozpis adres je hrubší odhad než počty, u malých webů po desítkách. Robot s pár návštěvami z něj vypadne celý
+// a není to mezera v měření. Od padesáti návštěv už by vypadnout neměl.
+const MIN_VERIFIABLE_READS = 50;
+
 // Adresy ani celé hlavičky opouštějící síť Cloudflare nesmějí do D1 ani chybové zprávy.
 export function checkOrigins(
   bots: { bot: { name: string }; reads: number }[],
@@ -136,7 +140,8 @@ export function checkOrigins(
     shares.set(name, share);
   }
   const unavailable = required.filter((name) => !ranges.has(name));
-  const unknown = required.filter((name) => ranges.has(name) && !shares.has(name));
+  const rare = new Set(bots.filter((b) => b.reads < MIN_VERIFIABLE_READS).map((b) => b.bot.name));
+  const unknown = required.filter((name) => ranges.has(name) && !shares.has(name) && !rare.has(name));
   const missing = [
     unavailable.length ? "seznam adres (" + unavailable.join(", ") + ")" : "",
     unknown.length ? "ověření původu (" + unknown.join(", ") + ")" : "",

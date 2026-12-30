@@ -420,13 +420,50 @@ function connection(c, bySite = false) {
         ["Chyby za sebou", c.failures ? String(c.failures) : null],
         ["Úplné údaje", !bySite && c.measured ? `${c.measured - c.partial} z ${c.measured}` : null],
         ["Platnost do", c.expires_at ? when(c.expires_at) + (c.key_state ? " · " + HEALTH[c.key_state] : "") : null],
-        [!bySite && c.id === "ai" ? "Mimo měření nebo chybí přístup" : "Chybí", missing],
-        ["Podrobnosti", c.last_error || c.message],
+        ["Chybí", !bySite && c.id === "ai" ? null : missing],
+        // U AI robotů by zpráva jen zopakovala seznam webů, který je níž i s vysvětlením.
+        ["Podrobnosti", c.last_error || (c.id === "ai" && c.state !== "error" ? null : c.message)],
       ]),
     ),
-    paragraph(c.action),
+    ...whatToDo(c, bySite),
   );
   return info;
+}
+/** Které weby se problém týká, proč a co s ním. V pořádku je i odpověď „nic“, mlčet se nesmí. */
+function whatToDo(c, bySite) {
+  const out = [];
+  const gaps = bySite ? [] : c.gaps || [];
+  if (gaps.length)
+    out.push(
+      heading("Čeho se to týká"),
+      el(
+        "ul",
+        {},
+        gaps.map((g) => el("li", {}, el("strong", {}, g.name), " · " + HEALTH[g.state] + (g.reason ? ": " + g.reason : ""))),
+      ),
+    );
+  if (c.state !== "ok") {
+    // Obecný návod ke službě patří jen k problému celé služby nebo k webu, který vůbec nehlásí.
+    const own = c.state === "partial" && gaps.length && !(c.id !== "ai" && c.missing.length);
+    const same = new Set(gaps.map((g) => g.action)).size === 1;
+    out.push(
+      heading("Co s tím"),
+      ...(!own
+        ? [paragraph(c.action)]
+        : same
+          ? [paragraph(gaps[0].action)]
+          : gaps.map((g) => paragraph(el("strong", {}, g.name), ": " + g.action))),
+    );
+  }
+  if (!bySite && c.id === "ai" && c.missing.length)
+    out.push(
+      heading("Weby bez tohoto měření"),
+      paragraph(c.missing.join(", ")),
+      paragraph(
+        "Hub u nich v Cloudflare nenašel žádný provoz, na měření ostatních webů to nemá vliv. Pokud web přes Cloudflare neběží nebo je nový a zatím bez návštěv, je to v pořádku. Pokud přes Cloudflare běží a návštěvy má, ověř, že klíč pro čtení Cloudflare smí číst i jeho doménu.",
+      ),
+    );
+  return out;
 }
 function renderHealth(h) {
   const expanded = new Set(

@@ -296,7 +296,7 @@ export async function runTraffic(db: D1Database, p: TrafficProvider, now: Date):
           onSample: (guard) => rowsToSave.map(([metric, series]) => saveSeries(db, web.id, metric, series, guard)),
           holdRecovery: !!sources && "error" in sources,
           rewriteOnMessage: true,
-          missing: partial ? "dříve dostupné dny" : sources && "error" in sources ? "zdroje návštěv" : "",
+          missing: partial ? "dříve dostupné dny" : data?.visits.length && sources && "error" in sources ? "zdroje návštěv" : "",
           error: !data ? error : partial ? "Neúplná řada návštěvnosti" : "",
         },
       );

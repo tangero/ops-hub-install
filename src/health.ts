@@ -196,6 +196,26 @@ export async function syncEnabled(e: Env, now = new Date()) {
   ]);
 }
 const day = 86400_000;
+/** Doplňky, bez kterých hlavní čísla platí a které hub načte sám při dalším měření. Uživatel s nimi nic neudělá. */
+const EXTRAS: Record<string, RegExp> = {
+  "hub-ai": /^(?:starší týden|ověření původu|seznam adres|navštívené stránky)/,
+  "hub-ga4": /^zdroje návštěv$/,
+  "hub-matomo": /^zdroje návštěv$/,
+};
+/** Co má uživatel udělat. Obecný návod ke službě platí, jen když se ho problém může týkat. */
+function advice(s: Source, state: string, general: string, now: number) {
+  if (state === "partial" && s.missing && EXTRAS[s.source]?.test(s.missing)) {
+    const since = s.last_complete_at ?? s.first_attempt_at;
+    return since && now - Date.parse(since) > 2 * day
+      ? "Počty návštěv platí, ale úplné měření se nepovedlo déle než dva dny. " + general
+      : "Nemusíš dělat nic. Počty návštěv platí, chybí jen doplňkový údaj. Hub ho zkusí načíst znovu do 6 hodin.";
+  }
+  // Prázdná odpověď služby: měření funguje, jen web ještě nemá žádné návštěvy.
+  if (state === "partial" && s.missing === "traffic.visits")
+    return "Služba odpovídá, ale zatím nevrátila žádné návštěvy. U nového webu je to v pořádku. Pokud už návštěvy mít má, ověř, že je na něm měřicí kód a že sedí číslo webu.";
+  if (state === "waiting") return "Nemusíš dělat nic, hub čeká na první měření.";
+  return general;
+}
 export async function monitoring(env: Env, now = new Date()) {
   const [runs, sourceList, valid, projects] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM hub_jobs"),
@@ -255,7 +275,8 @@ export async function monitoring(env: Env, now = new Date()) {
                 : s.last_ok_at
                   ? "ok"
                   : "waiting";
-    return { ...s, state, action: config?.[2] ?? "Zkontroluj plánovač a odesílání zpráv z webu." };
+    const general = config?.[2] ?? "Zkontroluj plánovač a odesílání zpráv z webu.";
+    return { ...s, state, action: state === "off" ? general : advice(s, state, general, ts) };
   });
   const targets: Record<string, string> = {
     security: "repo",
@@ -289,6 +310,10 @@ export async function monitoring(env: Env, now = new Date()) {
           )
           .map((p) => String(p.name))
       : [];
+    // Konkrétní weby a důvody. Bez nich by řádek hlásil problém, který nejde dohledat.
+    const gaps = matches
+      .filter((s) => !["ok", "off"].includes(s.state))
+      .map((s) => ({ name: s.name, state: s.state, reason: s.last_error || (s.missing === "traffic.visits" ? "zatím žádné návštěvy" : s.missing) || null, action: s.action }));
     const expectsData = !!target || ["github-billing", "railway-usage", "ambersight"].includes(id);
     const incomplete = matches.filter((s) => s.state !== "ok").length;
     // Úspěch úlohy neprokazuje čtení všech webů. Zpoždění jednoho zdroje zůstane vidět,
@@ -337,6 +362,7 @@ export async function monitoring(env: Env, now = new Date()) {
       missing: enabled ? absent : [],
       measured: matches.length,
       partial: incomplete,
+      gaps: enabled ? gaps : [],
     };
   });
   return { generated_at: now.toISOString(), items, sources: bySite };

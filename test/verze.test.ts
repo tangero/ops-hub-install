@@ -80,6 +80,34 @@ it("ptá se jednou denně, vlastníkův hub vůbec", async () => {
   expect(await release("weby:\n  - name: a.cz\n")).toMatchObject({ install: "terminal" });
   expect(await release(undefined)).toBeNull();
 });
+it("správce si novou verzi ověří hned, bez zprávy do kanálů", async () => {
+  const key = "w".repeat(40);
+  const post = (e: Env, sites: null | undefined, token = key) =>
+    handleFetch(
+      new Request("https://hub.example.org/v1/release", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, origin: "https://hub.example.org", "x-ops-hub": "1", "content-type": "application/json" },
+        body: "{}",
+      }),
+      { ...e, WRITE_TOKEN: key },
+      sites,
+    );
+  expect((await post(env, null, env.READ_TOKEN)).status).toBe(403);
+  expect(fetch).not.toHaveBeenCalled();
+  const r = await post(env, null);
+  expect(r.status).toBe(200);
+  expect(await r.json()).toMatchObject({ release: { waiting: [next] } });
+  expect(send).not.toHaveBeenCalled();
+  expect((await post(env, null)).status).toBe(429);
+  // Denní kontrola zprávu pošle dál, ruční ověření ji nespotřebuje.
+  await checkRelease(env, now);
+  expect(send).toHaveBeenCalledTimes(1);
+  status = 503;
+  expect((await post({ ...env, DB: makeDb() }, null)).status).toBe(502);
+  vi.mocked(fetch).mockClear();
+  expect((await post({ ...env, DB: makeDb() }, undefined)).status).not.toBe(200);
+  expect(fetch).not.toHaveBeenCalled();
+});
 it("stránka vkládá stejné workflow, jaké je v souboru", () => {
   const source = /const WORKFLOW = `([\s\S]*?[^\\])`;/.exec(readFileSync("public/releases.js", "utf8"))![1];
   expect(source.replace(/\\([$`\\])/g, "$1")).toBe(readFileSync((existsSync("instalace") ? "instalace/" : "") + "aktualizace-kopie.yml", "utf8"));

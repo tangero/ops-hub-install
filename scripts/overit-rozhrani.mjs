@@ -285,6 +285,34 @@ try {
     }
     await noOverflow();
     await page.screenshot({ path: output + "/health" + width + ".png" });
+    // Neúplná data musí říct, kterého webu se týkají, co chybí a co s tím.
+    await page.route(
+      "**/v1/monitoring",
+      async (r) => {
+        const response = await r.fetch();
+        const body = await response.json();
+        const ai = body.items.find((c) => c.id === "ai");
+        const step = "Nemusíš dělat nic. Počty návštěv platí, chybí jen doplňkový údaj.";
+        Object.assign(ai, {
+          state: "partial", action: "Obecný návod ke službě", measured: 13, partial: 1, message: "13 webů, bez měření",
+          first_attempt_at: "2026-12-30T07:45:00Z", first_result: "ok", last_ok_at: "2026-12-30T20:00:00Z",
+          missing: ["bez-cloudflare.example.org"],
+          gaps: [{ name: "obchod.example.org", state: "partial", reason: "navštívené stránky", action: step }],
+        });
+        await r.fulfill({ response, json: body });
+      },
+      { times: 1 },
+    );
+    await refresh();
+    const ai = page.locator('#coverage > [data-source="ai"]');
+    if (!(await ai.evaluate((d) => d.open))) await ai.locator("summary").first().click();
+    const told = await ai.innerText();
+    for (const x of ["obchod.example.org · Část dat chybí: navštívené stránky", "Co s tím", "Nemusíš dělat nic", "bez-cloudflare.example.org", "ověř, že klíč pro čtení Cloudflare"])
+      assert.ok(told.includes(x), x);
+    assert.ok(!told.includes("Obecný návod ke službě"));
+    await noOverflow();
+    await ai.screenshot({ path: output + "/mereni-ai" + width + ".png" });
+    await refresh();
     await page.click('[data-view="tasks"]');
     await page.click("#access");
     await page.fill("#inspector input", write);

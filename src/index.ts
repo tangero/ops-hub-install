@@ -11,7 +11,7 @@ import { definitionScope } from "./definition-scope";
 import { collectDefinitions } from "./definitions";
 import { sameOriginWrite, author, canRead, loginHint, bearer, pushIdentity, sha256Hex } from "./auth";
 import { handlePasskey, passkeyState } from "./passkey";
-import { checkRelease, releaseState } from "./releases";
+import { checkRelease, refreshRelease, releaseState } from "./releases";
 import { applyReport, validateReport, MAX_BODY_BYTES } from "./report";
 import { checkSilence } from "./silence";
 import { channelStates, notificationReport, sendTest } from "./alerts";
@@ -59,7 +59,7 @@ export async function handleReport(req: Request, env: Env, now = new Date()): Pr
 }
 
 /** Ručně spouštěná akce nejvýš jednou za danou dobu. */
-async function oncePer(env: Env, action: "verify" | "test", ms: number, now = new Date()) {
+async function oncePer(env: Env, action: "verify" | "test" | "release", ms: number, now = new Date()) {
   const lock = await env.DB.prepare(
     `INSERT INTO dispatch(channel,last_attempt) VALUES(?,?)
     ON CONFLICT(channel) DO UPDATE SET last_attempt=excluded.last_attempt WHERE last_attempt<?`,
@@ -119,6 +119,16 @@ export async function handleFetch(
     if (!(await oncePer(env, "test", 20_000)))
       return json({ error: "Poslední zkouška byla před chvílí, zkus to za 20 sekund." }, 429);
     return json({ results: await sendTest(sites === null ? await withAddress(env) : env) });
+  }
+  if (url.pathname === "/v1/release" && sites !== undefined) {
+    if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
+    if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
+    const parsed = await readJson(req, 512);
+    if ("error" in parsed) return parsed.error;
+    if (!(await oncePer(env, "release", 20_000))) return json({ error: "Poslední kontrola byla před chvílí, zkus to za 20 sekund." }, 429);
+    if (!(await refreshRelease(env, new Date())))
+      return json({ error: "Seznam verzí se z GitHubu nepodařilo načíst. Zkus to za chvíli, hub ho jinak čte sám jednou denně." }, 502);
+    return json({ release: await releaseState(env, sites === null) });
   }
   if (url.pathname === "/v1/sites" && sites === null) return handleSites(req, env, ctx);
   if (/^\/v1\/passkey(?:\/|$)/.test(url.pathname) && sites === null) return handlePasskey(req, env);

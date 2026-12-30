@@ -186,7 +186,11 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string): { subjec
     )
       hub.push(esc(item.label) + " · " + esc(item.action));
     if (item.state === "late") hub.push(esc(item.label) + " · kontrola má zpoždění");
-    if (item.state === "partial" && item.id !== "security") hub.push(esc(item.label) + " · údaje nejsou úplné");
+    if (item.state === "partial" && item.id !== "security") {
+      // U AI robotů jsou v missing weby mimo Cloudflare, ty mezerou nejsou.
+      const names = [...item.gaps.map((g) => g.name), ...(item.id === "ai" ? [] : item.missing)];
+      hub.push(esc(item.label) + " · údaje nejsou úplné" + (names.length ? ": " + esc(names.slice(0, 3).join(", ")) + (names.length > 3 ? ` a další (${names.length - 3})` : "") : ""));
+    }
   }
   for (const f of findings.filter((x) => x.gap_since))
     hub.push(`${esc(f.name)} · ${esc(f.title)} · ověření chybí od ${when(f.gap_since!)}`);

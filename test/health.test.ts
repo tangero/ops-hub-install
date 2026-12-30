@@ -56,6 +56,46 @@ it("částečná data nejsou úplná, chyba není vypnutá funkce a poslední ú
   expect(await get(11)).toMatchObject({ state: "ok", failures: 0 });
   expect(await get(25)).toMatchObject({ state: "late" });
 });
+it("u neúplných dat řekne, kterého webu se týkají, co chybí a co s tím", async () => {
+  const db = await setup(),
+    env: Env = { DB: db, CF_ANALYTICS_TOKEN: "testovaci-tajny-klic" };
+  await db.prepare("INSERT INTO hub_jobs(job,last_run_at,last_ok) VALUES('ai',?,1)").bind(time(0).toISOString()).run();
+  const send = (n: number, missing: string) =>
+    applyReport(
+      db,
+      { project: "demo", source: "hub-ai", schema: "ops-hub/report@1", checks: [{ id: "ai.roboti", state: "ok" }] },
+      time(n),
+      360,
+      { missing },
+    );
+  const ai = async (n: number) => {
+    await db.prepare("UPDATE hub_jobs SET last_run_at=? WHERE job='ai'").bind(time(n).toISOString()).run();
+    return (await monitoring(env, time(n))).items.find((x) => x.id === "ai")!;
+  };
+  await send(0, "");
+  expect((await ai(1)).gaps).toEqual([]);
+  await send(2, "navštívené stránky");
+  expect(await ai(3)).toMatchObject({
+    state: "partial",
+    gaps: [{ name: "demo.example.org", state: "partial", reason: "navštívené stránky", action: expect.stringMatching(/^Nemusíš dělat nic/) }],
+  });
+  // Trvalá mezera už sama nezmizí, uživatel musí dostat návod.
+  await send(3 * 1440, "navštívené stránky");
+  expect((await ai(3 * 1440 + 1)).gaps[0].action).toMatch(/déle než dva dny.*Ověř/);
+});
+it("prázdná odpověď služby není chyba přístupu", async () => {
+  const db = await setup();
+  await db.prepare("UPDATE projects SET ga4_property='1' WHERE id='demo'").run();
+  await applyReport(
+    db,
+    { project: "demo", source: "hub-ga4", schema: "ops-hub/report@1", checks: [{ id: "traffic.visits", state: "unknown", waiting: true }, { id: "x", state: "ok" }] },
+    time(0),
+    360,
+  );
+  await db.prepare("INSERT INTO hub_jobs(job,last_run_at,last_ok) VALUES('ga4',?,1)").bind(time(0).toISOString()).run();
+  const ga4 = (await monitoring({ DB: db, GOOGLE_SA_JSON: "{}" }, time(1))).items.find((x) => x.id === "ga4")!;
+  expect(ga4.gaps).toMatchObject([{ reason: "zatím žádné návštěvy", action: expect.stringContaining("U nového webu je to v pořádku") }]);
+});
 it("ohlásí i zdroj, který se nikdy nepřihlásil", async () => {
   const db = await setup();
   await checkSilence(db, time(11));

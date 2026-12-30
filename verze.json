@@ -1,5 +1,17 @@
 [
   {
+    "verze": "2026.12.30.2",
+    "nazev": "Srozumitelné Měření a kontrola nové verze hned",
+    "novinky": [
+      "Na kartě Měření jde novou verzi zkontrolovat hned, bez čekání na denní kontrolu."
+    ],
+    "opravy": [
+      "Karta Měření u neúplných dat řekne, kterého webu se týkají, co přesně chybí a co s tím udělat.",
+      "Pár návštěv robota, u kterých nejde ověřit původ, už se nehlásí jako chybějící data."
+    ],
+    "udelej": []
+  },
+  {
     "verze": "2026.12.30",
     "nazev": "Přihlášení otiskem prstu, e-maily přes Cloudflare a nové verze",
     "novinky": [

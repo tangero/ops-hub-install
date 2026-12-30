@@ -650,6 +650,15 @@ summary {
 .connection[open] > summary::before {
   content: "−";
 }
+.connection > h3 {
+  margin: 18px 22px 4px 56px;
+  font-size: 14px;
+}
+.connection > ul {
+  margin: 4px 22px 14px 56px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
 .connection p,
 .connection > .facts {
   margin: 7px 22px 18px 56px;
@@ -870,6 +879,11 @@ body:has(dialog[open]) {
   }
   .connection > summary .hint {
     grid-column: 2/-1;
+  }
+  .connection > h3,
+  .connection > ul {
+    margin-left: 36px;
+    margin-right: 14px;
   }
   .connection p,
   .connection > .facts {

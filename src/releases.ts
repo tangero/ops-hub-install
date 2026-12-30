@@ -21,13 +21,13 @@ async function download() {
   return parseReleases(JSON.parse(text.content));
 }
 
-export async function checkRelease(env: Env, now: Date, current = VERSION): Promise<string> {
+/** Načte a uloží novější verze. Null znamená nedostupný popis, uložený pak zůstane. Zprávy neposílá. */
+export async function refreshRelease(env: Env, now: Date, current = VERSION): Promise<Release[] | null> {
   let all: Release[];
   try {
     all = await download();
   } catch {
-    // Nedostupný GitHub není mezera v hlídání webů. Uložený popis zůstane a zkusí se to zítra.
-    return "Popis nové verze se nepodařilo načíst, další pokus zítra";
+    return null;
   }
   const list = all.filter((x) => newer(x.verze, current));
   await env.DB.prepare(
@@ -35,6 +35,13 @@ export async function checkRelease(env: Env, now: Date, current = VERSION): Prom
   )
     .bind(JSON.stringify(list), now.toISOString())
     .run();
+  return list;
+}
+
+export async function checkRelease(env: Env, now: Date, current = VERSION): Promise<string> {
+  const list = await refreshRelease(env, now, current);
+  // Nedostupný GitHub není mezera v hlídání webů, zkusí se to zítra.
+  if (!list) return "Popis nové verze se nepodařilo načíst, další pokus zítra";
   if (!list.length) return "poslední verze " + current;
   let failed = 0;
   for (const channel of channels(env)) {

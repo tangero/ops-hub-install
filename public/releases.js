@@ -37,10 +37,11 @@ function showRelease(next) {
     $("#releaseName").textContent = first.nazev;
   }
   $("#version").hidden = !release;
+  $("#checkRelease").hidden = !writable;
   if (release)
     $("#versionText").textContent = first
       ? `Máš verzi ${release.current}, k dispozici je ${first.verze}. `
-      : `Máš verzi ${release.current}${release.checked_at ? ", novější není" : ""}. `;
+      : `Máš verzi ${release.current}${release.checked_at ? `, novější není (zjištěno ${when(release.checked_at)})` : ""}. `;
 }
 
 const releaseNotes = (r, withTodo = true) => {
@@ -81,7 +82,14 @@ function updateSteps() {
       "details",
       {},
       el("summary", {}, "Žádná změna tam nečeká"),
-      el("p", {}, "Poprvé je potřeba přípravu aktualizací zapnout, pak už běží každý den sama:"),
+      el(
+        "p",
+        {},
+        "Příprava běží jednou denně. Když ji už máš zapnutou, spusť ji hned: otevři ",
+        outside(base + "/actions/workflows/aktualizace.yml", "přípravu aktualizací"),
+        " a zvol Run workflow.",
+      ),
+      el("p", {}, "Poprvé je potřeba ji zapnout, pak už běží sama:"),
       el(
         "ol",
         {},
@@ -109,4 +117,21 @@ $("#openRelease").onclick = () =>
 $("#openHistory").onclick = () => {
   if (release.waiting.length && writable) $("#openRelease").click();
   else showPanel("Co je nového", ...release.history.map((r) => releaseNotes(r)));
+};
+$("#checkRelease").onclick = async () => {
+  const b = $("#checkRelease"),
+    out = $("#releaseResult");
+  b.disabled = true;
+  out.className = "";
+  out.textContent = "Kontroluji…";
+  try {
+    showRelease((await api("/v1/release", {})).release);
+    out.textContent = "";
+    if (release.waiting.length) $("#openRelease").click();
+  } catch (err) {
+    out.className = "err";
+    out.textContent = err.status ? err.message : "Kontrola se nepodařila. Zkus to znovu.";
+  } finally {
+    b.disabled = false;
+  }
 };
