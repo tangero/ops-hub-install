@@ -220,7 +220,9 @@ export const isStale = (s: SecuritySummary, now: Date) => now.getTime() - Date.p
 
 export async function fetchSummary(env: Env): Promise<SecuritySummary> {
   if (!env.REGISTRY_REPO) throw new Error("security-watch není připojený");
-  return parseSummary(await fetchRepoFile(env.REGISTRY_REPO, SUMMARY_PATH, env.GITHUB_TOKEN));
+  return parseSummary(
+    await fetchRepoFile(env.REGISTRY_REPO, SUMMARY_PATH, env.GITHUB_TOKEN, undefined, env.SECURITY_STATE_REF),
+  );
 }
 
 const SEVERITY_CS: Record<string, string> = { critical: "kritická", high: "vysoká", medium: "střední", low: "nízká" };

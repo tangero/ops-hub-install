@@ -1723,6 +1723,24 @@ button.primary {
   font: inherit;
   font-size: 16px;
 }
+#passkey #replaceDevices {
+  display: inline-block;
+  vertical-align: middle;
+  width: auto;
+  margin: 0 8px 0 0;
+}
+#passkey #confirmRecovery {
+  margin-bottom: 12px;
+}
+#passkey #passkeySetupPanel {
+  margin-top: 16px;
+}
+#codeDone {
+  padding: 10px 12px;
+  background: #e7f4ed;
+  border-left: 3px solid #187754;
+  overflow-wrap: anywhere;
+}
 #passkey button {
   min-height: 44px;
 }
@@ -1767,4 +1785,348 @@ button.primary {
   background: var(--accent);
   color: #fff;
   font-weight: 600;
+}
+
+/* Náklady. Stejné sloupce pro účet i jeho rozpis. */
+#costStatus {
+  margin: 0 0 16px;
+  color: var(--muted);
+}
+#costRows {
+  max-width: 1040px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  overflow: clip;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+  font-variant-numeric: tabular-nums;
+}
+#costs > p.muted {
+  margin-top: 12px;
+  max-width: 84ch;
+  font-size: 14px;
+}
+.costGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(132px, 20%));
+  align-items: baseline;
+  padding: 9px 20px;
+  gap: 12px;
+  text-align: right;
+}
+.costGrid > :first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.costHead {
+  background: #f7f7f7;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+}
+#costRows details {
+  border-top: 1px solid var(--line);
+}
+#costRows summary {
+  list-style: none;
+  padding-block: 18px;
+  color: var(--ink);
+  font-size: 17px;
+  outline-offset: -3px;
+}
+#costRows summary::-webkit-details-marker {
+  display: none;
+}
+#costRows summary:hover,
+#costRows details[open] > summary {
+  background: #f6f9ff;
+}
+.costName {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.costName::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+details[open] .costName::before {
+  transform: rotate(45deg);
+}
+.costName > span {
+  font-size: 13px;
+  font-weight: 500;
+}
+.costTag {
+  background: #eff3fe;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--primary);
+}
+.costWarning {
+  color: var(--warn);
+}
+.costLabel {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.costDetail p {
+  margin: 12px 20px 12px 40px;
+  max-width: 83ch;
+  overflow-wrap: anywhere;
+}
+.costCharges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 32px;
+  margin: 14px 20px 12px 40px;
+  font-size: 14px;
+}
+.costCharges div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  overflow-wrap: anywhere;
+}
+.costCharges dt {
+  color: var(--muted);
+}
+.costCharges dd {
+  margin: 0;
+  font-weight: 550;
+}
+.costCharges div:last-child dd {
+  font-weight: 700;
+}
+.costDetail ul {
+  padding: 0;
+  margin: 0;
+}
+.costDetail li {
+  border-top: 1px solid var(--line);
+  padding-left: 40px;
+  font-size: 14px;
+}
+@media (max-width: 660px) {
+  #workspace > nav {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .costHead {
+    display: none;
+  }
+  .costGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    padding: 12px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .costGrid > :first-child {
+    grid-column: 1 / -1;
+  }
+  #costRows summary {
+    padding-block: 12px;
+  }
+  .costLabel {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+  }
+  .costDetail p {
+    margin: 10px 12px;
+    font-size: 14px;
+  }
+  .costCharges {
+    flex-direction: column;
+    margin: 12px;
+  }
+  .costCharges div {
+    justify-content: space-between;
+  }
+  .costDetail li {
+    padding-left: 12px;
+    gap: 2px 12px;
+  }
+}
+
+/* Měsíční částky nad tabulkou Weby. Pruh má společné měřítko pro tři účty. */
+#costStrip {
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  min-height: 39px;
+  align-items: center;
+  margin: 6px 0 0;
+  padding-inline: 5px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.stripMessage {
+  grid-column: 1 / -1;
+  padding-inline: 10px;
+}
+#costStrip:not([hidden]) + nav {
+  margin-top: 10px;
+}
+#workspace:has([data-view="costs"][aria-current]) #costStrip {
+  display: none;
+}
+.stripKey {
+  color: var(--muted);
+  padding-inline: 10px 18px;
+}
+#costStrip button {
+  position: relative;
+  min-width: 0;
+  min-height: 38px;
+  display: flex;
+  gap: 6px;
+  padding: 5px 16px 8px;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  justify-content: space-between;
+  align-items: center;
+  overflow-wrap: anywhere;
+  font-weight: 450;
+  background: transparent;
+  color: var(--ink);
+  line-height: 1.3;
+}
+#costStrip button:hover, #costStrip button:focus-visible {
+  background: #f0f5ff;
+}
+.stripName, .stripAmount {
+  font-weight: 600;
+}
+.stripForecast {
+  font-weight: 450;
+  color: var(--primary);
+}
+.stripBar {
+  position: absolute;
+  height: 3px;
+  inset: auto 16px 4px;
+  background: #f0f2f6;
+}
+.stripBar::before, .stripBar::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: var(--spent);
+  background: var(--accent);
+}
+.stripBar::after {
+  width: calc(var(--expected) - var(--spent));
+  left: var(--spent);
+  background: repeating-linear-gradient(120deg, #6e99f3 0 2px, #dce8ff 2px 4px);
+}
+.stripShort, .stripUnit, .stripLong .stripFull {
+  display: none;
+}
+.stripLong .stripShort {
+  display: inline;
+}
+@media (max-width: 1099px) {
+  .stripFull {
+    display: none;
+  }
+  .stripShort {
+    display: inline;
+  }
+  #costStrip button {
+    padding-inline: 8px;
+  }
+  .stripBar {
+    inset-inline: 7px;
+  }
+}
+@media (max-width: 899px) {
+  #costStrip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    min-height: 49px;
+    font-size: 12px;
+    padding: 0;
+  }
+  .stripKey {
+    display: none;
+  }
+  .stripUnit {
+    display: inline;
+    font-weight: 450;
+    color: var(--muted);
+  }
+  #costStrip button {
+    display: block;
+    padding: 4px 3px 8px;
+    min-height: 48px;
+    border-radius: 0;
+  }
+  #costStrip button:first-of-type {
+    border: 0;
+  }
+  .stripName {
+    display: block;
+    margin-bottom: 1px;
+  }
+}
+@media (max-width: 360px) {
+  #costStrip {
+    margin-inline: -6px;
+    letter-spacing: -0.02em;
+  }
+  #costStrip button {
+    padding-inline: 1px;
+    letter-spacing: inherit;
+  }
+}
+@media (max-width: 480px) {
+  #workspace > nav button:not(#refresh) {
+    font-size: 13px;
+    padding-inline: 5px;
+  }
+  #siteCount {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  #workspace > nav button:not(#refresh) {
+    font-size: 12px;
+    padding-inline: 3px;
+  }
+}
+
+/* Hlášení chyby samotného hubu, ne sledovaného webu. */
+#reportBug {
+  display: inline-flex;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+}
+#reportBug:hover {
+  background: #f7f7f7;
+  color: var(--ink);
 }

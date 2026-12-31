@@ -174,6 +174,8 @@ const guides: Record<string, Guidance> = {
     "Ověř čerstvá data za stejný den u zdroje i v hubu.",
   ),
 };
+/** Srozumitelný název kontroly do zprávy. Vlastní kontroly webu mají název od něj. */
+export const checkTitle = (id: string) => (guidance(id) === generic ? null : guidance(id).title);
 export function guidance(id: string, evidence?: { fixed?: unknown }): Guidance {
   const keyName = keyTitle(id);
   if (keyName)
@@ -185,6 +187,13 @@ export function guidance(id: string, evidence?: { fixed?: unknown }): Guidance {
     );
   if (id === "security.alerts" && Array.isArray(evidence?.fixed) && !evidence.fixed.length) return unpatched;
   if (id.endsWith(":silent")) return silent;
+  if (id.startsWith("hub:missing:"))
+    return guide(
+      "Chybí měření " + id.slice("hub:missing:".length),
+      "Zdroj se hlásí, ale některá povinná měření přestala přicházet.",
+      "V aplikaci ověř, zda tato kontrola běží a odesílá výsledek v nastaveném intervalu.",
+      "Počkej na nový výsledek této kontroly. Ostatní hlášení zdroje mezeru neuzavřou.",
+    );
   const key = id.split(":")[0];
   return Object.hasOwn(guides, key) ? guides[key] : generic;
 }
@@ -212,7 +221,7 @@ export function brief(f: Finding) {
     );
     if (known.length) proof.push("Typy souborů " + known.join(", "));
   }
-  if (f.check_id === "web.uptime" && typeof e.message === "string" && /^HTTP [1-5]\d\d$/.test(e.message))
+  if (f.check_id === "web.uptime" && typeof e.message === "string" && /^HTTP (?:[1-5]\d\d|200, ale stránka je prázdná)$/.test(e.message))
     proof.push(e.message);
   if (
     ["web.uptime", "traffic.visits", "ai.roboti"].includes(f.check_id) &&

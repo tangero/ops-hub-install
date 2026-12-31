@@ -36,9 +36,9 @@ const needPasskeys = () => {
 };
 
 /** Bez kódu přidá další zařízení ten, kdo už je přihlášený. */
-async function createPasskey(code) {
+async function createPasskey(code, recovery = false) {
   needPasskeys();
-  const { challenge, host, known } = await passkeyApi("/challenge", { purpose: "create", code });
+  const { challenge, host, known, confirm } = await passkeyApi("/challenge", { purpose: "create", code, recovery });
   const made = /** @type {PublicKeyCredential | null} */ (
     await navigator.credentials.create({
       publicKey: {
@@ -59,8 +59,9 @@ async function createPasskey(code) {
   const publicKey = r?.getPublicKey?.();
   if (!made || !publicKey) throw new Error("Prohlížeč passkey nevytvořil. Zkus jiný.");
   const device = /iPhone|iPad|Android|Windows|Mac|Linux/.exec(navigator.userAgent)?.[0] ?? "Zařízení";
+  const proof = await assertion(host, confirm, made.rawId);
   await passkeyApi("/register", {
-    code,
+    code, recovery, confirm: proof,
     id: made.id,
     alg: r.getPublicKeyAlgorithm(),
     publicKey: toB64(publicKey),
@@ -70,22 +71,27 @@ async function createPasskey(code) {
   });
 }
 
-async function usePasskey() {
-  needPasskeys();
-  const { challenge, host } = await passkeyApi("/challenge", { purpose: "login" });
+async function assertion(host, challenge, only) {
   const got = /** @type {PublicKeyCredential | null} */ (
     await navigator.credentials.get({
-      publicKey: { challenge: fromB64(challenge), rpId: host, userVerification: "required", timeout: 120000 },
+      publicKey: { challenge: fromB64(challenge), rpId: host, userVerification: "required", timeout: 120000,
+        ...(only ? { allowCredentials: [{ type: "public-key", id: only }] } : {}) },
     })
   );
   if (!got) throw new Error("Přihlášení se nedokončilo.");
   const r = /** @type {AuthenticatorAssertionResponse} */ (got.response);
-  await passkeyApi("/login", {
+  return {
     id: got.id,
     clientData: toB64(r.clientDataJSON),
     authData: toB64(r.authenticatorData),
     signature: toB64(r.signature),
-  });
+  };
+}
+
+async function usePasskey() {
+  needPasskeys();
+  const { challenge, host } = await passkeyApi("/challenge", { purpose: "login" });
+  await passkeyApi("/login", await assertion(host, challenge, undefined));
 }
 
 /** Spustí krok, během něj zamkne tlačítko a výsledek ukáže v `result`. */
@@ -106,10 +112,22 @@ async function passkeyStep(b, result, step) {
 
 /** Podle odpovědi hubu nabídne přihlášení, nebo první nastavení. */
 function offerPasskey({ passkey, key }) {
-  $("#passkey").hidden = !passkey.ready && !passkey.setup;
+  $("#passkey").hidden = false;
   $("#passkeyLogin").hidden = !passkey.ready;
-  $("#passkeySetup").hidden = passkey.ready;
-  $("#otherDevice").hidden = !passkey.setup;
+  $("#passkeySetupPanel").hidden = passkey.ready;
+  $("#passkeySetup").hidden = !passkey.setup;
+  $("#otherDevice").hidden = false;
+  $("#codeDone").hidden = true;
+  $("#ownerCode").value = "";
+  $("#passkeyTitle").textContent = passkey.recovery ? "Přístup z dalšího zařízení nebo obnova" : "Vytvoř si přihlášení";
+  $("#codeLabel").textContent = passkey.recovery ? "Jednorázový kód pro obnovu" : "Jednorázový instalační kód";
+  $("#codeName").textContent = passkey.recovery ? "RECOVERY_CODE" : "SETUP_CODE";
+  $("#codeGuide").open = !passkey.setup;
+  $("#setupGuide").hidden = !!passkey.recovery;
+  $("#recoveryGuide").hidden = !passkey.recovery;
+  $("#confirmRecovery").hidden = !passkey.recovery;
+  $("#replaceDevices").required = !!passkey.recovery;
+  $("#replaceDevices").checked = false;
   $("#login").style.display = key ? "flex" : "none";
   $("#meta").textContent = passkey.hint || (passkey.ready || key ? "Pro zobrazení dat se přihlas." : "Hub běží. Zbývá vytvořit přihlášení.");
 }
@@ -117,21 +135,28 @@ function signedIn() {
   accessVersion++;
   accessKey = "";
   localQuestions.clear();
+  clearCosts();
   load();
 }
 $("#usePasskey").addEventListener("click", async () => {
   if (await passkeyStep($("#usePasskey"), $("#passkeyResult"), usePasskey)) signedIn();
 });
 $("#otherDevice").addEventListener("click", () => {
-  $("#passkeySetup").hidden = false;
+  $("#passkeySetupPanel").hidden = false;
   $("#otherDevice").hidden = true;
-  $("#ownerCode").focus();
+  if (!$("#passkeySetup").hidden) $("#ownerCode").focus();
 });
 $("#passkeySetup").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("#ownerCode");
-  if (!(await passkeyStep($("#passkeySetup .primary"), $("#passkeyResult"), () => createPasskey(input.value.trim())))) return;
+  const recovery = $("#replaceDevices").required;
+  if (recovery && !$("#replaceDevices").checked) return;
+  const code = input.value.trim();
   input.value = "";
+  if (!(await passkeyStep($("#passkeySetup .primary"), $("#passkeyResult"), () => createPasskey(code, recovery)))) return;
+  $("#codeDone").textContent = "Přihlášení je ověřené. V nastavení Workeru v Cloudflare teď odeber použitý " +
+    (recovery ? "RECOVERY_CODE." : "SETUP_CODE.");
+  $("#codeDone").hidden = false;
   signedIn();
 });
 
@@ -170,10 +195,18 @@ async function showDevices(box, byKey) {
   const add = button("Přidat passkey na tomhle zařízení", async () => {
     if (await passkeyStep(add, result, () => createPasskey())) showDevices(box, byKey);
   });
+  const all = button("Odhlásit všechna zařízení", async () => {
+    if (all.dataset.confirm !== "ano") {
+      all.dataset.confirm = "ano";
+      all.textContent = "Opravdu odhlásit všechna zařízení?";
+      return;
+    }
+    if (await passkeyStep(all, result, () => passkeyApi("/logout-all", {}))) location.reload();
+  });
   box.replaceChildren(
     el("h3", {}, "Passkey"),
     state.items.length ? el("ul", {}, state.items.map(row)) : el("p", {}, "Zatím žádná."),
-    el("p", {}, add, " ", state.session ? out : ""),
+    el("p", {}, add, " ", state.session ? out : "", " ", state.session ? all : ""),
     result,
   );
 }

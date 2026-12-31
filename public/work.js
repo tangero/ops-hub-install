@@ -26,6 +26,7 @@ const EVENT = {
   proposed: "Přijat podklad k posouzení",
   accepted: "Potvrzen návrh",
   rejected: "Odmítnut návrh",
+  dismissed: "Uzavřeno na GitHubu",
 };
 const HEALTH = {
   ok: "Funguje",
@@ -97,6 +98,7 @@ const panel = $("#inspector"),
   content = $("#content");
 function view(id, keepAddress = false) {
   currentView = id;
+  if (id === "costs" && $("#costRows").hidden && !$("#costs").hasAttribute("aria-busy")) void showCosts();
   $("#banner").hidden = id === "health" || !healthIssues;
   showSilent();
   for (const s of document.querySelectorAll(".view")) s.toggleAttribute("hidden", s.id !== id);
@@ -129,6 +131,7 @@ const missingPatch = (f) =>
   f.kind === "advisory" && (f.evidence.unpatched || (Array.isArray(f.evidence.fixed) && !f.evidence.fixed.length));
 function findingStatus(f) {
   if (!f.revisit_at && missingPatch(f) && ["new", "review", "returned"].includes(f.phase)) return "Bez uvedené opravy";
+  if (f.closed_at && f.event === "dismissed") return "Uzavřeno na GitHubu";
   return f.revisit_at ? "Odloženo do " + when(f.revisit_at) : PHASE[f.phase];
 }
 function urgent(f) {
@@ -372,7 +375,7 @@ window.addEventListener("storage", (e) => {
   }
   renderActivity();
 });
-function stateText(s) {
+function stateText(s, label = HEALTH[s] || s) {
   const state = ["expired", "late", "error"].includes(s)
     ? "fail"
     : ["partial", "expiring"].includes(s)
@@ -380,7 +383,7 @@ function stateText(s) {
       : s === "ok"
         ? "ok"
         : "unknown";
-  return el("span", { class: "state" }, dot(state), HEALTH[s] || s);
+  return el("span", { class: "state" }, dot(state), label);
 }
 function connection(c, bySite = false) {
   const info = el(
@@ -390,7 +393,7 @@ function connection(c, bySite = false) {
       "summary",
       {},
       el("strong", {}, bySite ? c.name : c.label),
-      stateText(c.state),
+      stateText(c.state, c.state === "waiting" && (c.id || c.source)?.endsWith("-billing") ? "Čeká na údaje" : undefined),
       muted(
         c.state === "off"
           ? ""
@@ -542,6 +545,7 @@ async function refreshWork(overview, sequence) {
     api("/v1/monitoring"),
   ]);
   if (sequence !== loadSequence) return;
+  showMailbox(results[1].status === "fulfilled" && results[1].value.feedbackAdmin === true);
   if (results[1].status === "fulfilled") renderHealth(results[1].value);
   if (results[0].status === "fulfilled") {
     const data = results[0].value;
@@ -854,6 +858,13 @@ function localProposal(f, list, citationLink) {
   );
 }
 
+// Pět dní na zpracování u registru, nejpozději ale den před koncem registrace. Po něm by ticho skrylo výpadek.
+function paidUntil(f) {
+  const end = Date.parse(/datum konce (\d{4}-\d\d-\d\d)/.exec(f.evidence?.message)?.[1]);
+  const limit = Number.isFinite(end) ? end - 86400_000 : Infinity;
+  return new Date(Math.max(Date.now() + 86400_000, Math.min(Date.now() + 5 * 86400_000, limit))).toISOString();
+}
+
 function writeForm(f, list) {
   const form = el("form", { class: "edit" });
   const actions = [
@@ -861,6 +872,7 @@ function writeForm(f, list) {
     ...(f.proposal?.suggestion === "affected" && !f.gap_since ? [["accept", "Potvrdit návrh po ověření citace"]] : []),
     ...(f.proposal ? [["reject", "Odmítnout návrh"]] : []),
     ...(f.kind === "advisory" ? [["assess", "Posoudit dopad"]] : []),
+    ...(f.check_id === "domain.expires" ? [["paid", "Zaplaceno, čekám na registr"]] : []),
     ...(!["deployed", "prepared"].includes(f.phase) ? [["defer", "Odložit"]] : []),
     ["prepare", "Zaznamenat přípravu opravy"],
     ["deploy", "Zaznamenat nasazení"],
@@ -908,6 +920,10 @@ function writeForm(f, list) {
       field("Připomenout dne", "until", "datetime-local");
       field("Co má vyvolat nové posouzení", "condition", "text", false, "Například vydání opravené verze");
     }
+    if (action === "paid") {
+      area.append(muted(`Připomínky do ${when(paidUntil(f))} ztichnou. Když registr ukáže nové datum, nález se uzavře sám. Jinak se připomene.`));
+      return;
+    }
     if (action === "prepare") {
       field("Odkaz na PR na GitHubu (volitelné)", "pr", "url", true);
       field("Co jsi otestoval a s jakým výsledkem", "tests", "textarea");
@@ -943,6 +959,14 @@ function writeForm(f, list) {
     submit.disabled = true;
     const data = Object.fromEntries(new FormData(form));
     data.revision = f.revision;
+    // Krátký odklad stačí. Registr se čte průběžně a zapomenutá platba se musí vrátit včas.
+    if (data.action === "paid")
+      Object.assign(data, {
+        action: "defer",
+        until: paidUntil(f),
+        condition: "Registr do té doby neukáže nové datum konce",
+        note: "Zaplaceno, čekám na registr",
+      });
     const current = requestId;
     try {
       if (typeof data.until === "string" && data.until) {
@@ -1119,7 +1143,7 @@ async function showFinding(id, list, saved = false, draft = null) {
 /** Seznam webů se na stránce mění jen v hubu, který ho má v D1, a jen správci. */
 function showSiteTools() {
   $("#addSite").hidden = !siteList || !writable;
-  $("#editSites").hidden = !siteList?.items.length;
+  $("#editSites").hidden = !writable || !(siteList?.items.length || siteList?.paused?.length);
   showAlerts();
 }
 const CHANNEL = { email: "E-mail", telegram: "Telegram", discord: "Discord", slack: "Slack" };
@@ -1242,34 +1266,42 @@ $("#addSite").onsubmit = async (e) => {
   }
 };
 function showSiteList(error = "") {
-  const row = (s) => {
-    const li = el("li", {}, s.name);
+  const row = (s, paused) => {
+    const li = el("li", {}, s.name + (paused ? " · pozastaveno" : ""));
+    const apply = async (change, message) => {
+      for (const b of li.querySelectorAll("button")) b.disabled = true;
+      try {
+        const { active } = await changeSites(change);
+        showSiteList();
+        siteResult(s.name + " " + message + (active ? "" : " Měření se aktualizuje v dalším běhu."));
+        load();
+      } catch (err) {
+        showSiteList(err.message);
+        if (err.status === 409) load();
+      }
+    };
+    const pause = paused
+      ? button("Obnovit hlídání", () => apply({ resume: s.id }, "znovu hlídám."))
+      : button("Pozastavit", () => apply({ remove: s.id }, "teď nehlídám."));
     const ask = button("Odebrat", () => {
-      const sure = button("Opravdu odebrat " + s.name, async () => {
-        sure.disabled = true;
-        try {
-          const { active } = await changeSites({ remove: s.id });
-          showSiteList();
-          siteResult(
-            active ? s.name + " už nehlídám." : s.name + " je ze seznamu pryč, hlídat se přestane do 15 minut.",
-          );
-          load();
-        } catch (err) {
-          showSiteList(err.message);
-          if (err.status === 409) load();
-        }
-      });
+      const sure = button("Opravdu odebrat " + s.name,
+        () => apply({ remove: s.id, retire: true }, "už nehlídám. Původní klíč je odvolaný."));
       ask.replaceWith(sure);
       sure.focus();
     });
-    li.append(ask);
+    li.append(pause, ask);
     return li;
   };
+  const rows = [
+    ...(siteList?.items ?? []).map(s => row(s, false)),
+    ...(siteList?.paused ?? []).map(s => row(s, true)),
+  ];
   showPanel(
-    "Odebrat web",
+    "Správa webů",
     error ? el("p", { class: "err", role: "alert" }, error) : "",
-    paragraph("Hub přestane web hlídat a zavře jeho upozornění. Naměřená čísla zůstanou."),
-    siteList?.items.length ? el("ul", { id: "siteList" }, siteList.items.map(row)) : paragraph("Seznam je prázdný."),
+    paragraph("Pozastavený web můžeš obnovit se stejnou historií a klíčem."),
+    paragraph("Odebrání je trvalé a zruší klíč webu. Historie zůstane oddělená. Nové přidání začne s prázdným přehledem."),
+    rows.length ? el("ul", { id: "siteList" }, rows) : paragraph("Seznam je prázdný."),
   );
 }
 $("#editSites").onclick = () => showSiteList();
@@ -1297,6 +1329,7 @@ $("#access").onclick = () => {
     ev.preventDefault();
     accessVersion++;
     localQuestions.clear();
+    clearCosts();
     writable = false;
     accessKey = input.value.trim();
     panel.close();

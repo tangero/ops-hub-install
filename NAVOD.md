@@ -2,6 +2,15 @@
 
 Podrobnosti ke všemu, co hub umí. Instalaci krok za krokem má [README](README.md). Klíče k většině služeb pomůže nastavit `npm run pruvodce`.
 
+## Podněty a návrhy
+
+Ikonou brouka v záhlaví otevřeš formulář **Napiš nám**. Vyber chybu, návrh funkce nebo bezpečnostní hlášení a doplň oblast. Popiš situaci bez klíčů, adres a osobních údajů. Pokud chceš odpověď, zaškrtni volbu pro e-mail. Před odesláním můžeš otevřít [podněty ostatních](https://ops-hub.vibecoding.cz/podnety).
+
+- Samotným otevřením formuláře se nic neposílá. V ukázce zůstane odeslání vypnuté. Pokud se do hubu nemůžeš přihlásit, můžeš nám napsat přímo ze stránky s podněty.
+- Teprve po potvrzení předá tvůj hub autorovi typ, oblast, popis, případný e-mail a náhodné číslo pokusu kvůli opakovanému odeslání. Nepřidá výpis diagnostiky, seznam webů, snímek obrazovky ani přihlašovací údaje. Cloudflare může při přenosu připojit síťové údaje včetně označení odesílajícího Workeru. Schránka je do podnětu neukládá.
+- Původní zpráva i kontakt jsou soukromé. E-mail je přístupný do uzavření nebo po dobu 30 dnů, původní zpráva 90 dnů. Prošlé údaje každý den mažeme. Autor může napsat a schválit samostatné shrnutí bez kontaktu. Zůstane na webu do stažení. U bezpečnostních hlášení je zveřejnění vypnuté.
+- Když potvrzení nepřijde, text v otevřeném okně zůstane. Zkus ho odeslat znovu beze změny. Opakování téhož pokusu během dne nevytvoří druhý záznam.
+
 ## Co vyzkoušet v ukázce
 
 Ukázku spustíš přes `npm run ukazka`, postup má [README](README.md#vyzkoušej-bez-účtu).
@@ -11,6 +20,19 @@ Ukázku spustíš přes `npm run ukazka`, postup má [README](README.md#vyzkouš
 3. Ve **Webech** se u magazínu podívej na podíl vyhledávačů a na tlačítko **kdo a proč** ve sloupci AI roboti.
 
 Ukázka pracuje se třemi smyšlenými weby. Po spuštění má vlastní dočasnou místní databázi, vypnuté externí odkazy a žádné spojení se sledovanými službami. Ctrl+C ukázku ukončí a zkušební data zmizí. Můžeš ji vyzkoušet i později, vlastní instalaci tím nezměníš.
+
+## Přihlášení po instalaci tlačítkem
+
+**Před instalací** si na účtu Cloudflare zapni vícefaktorové přihlášení. Kdo spravuje Worker, může obnovit přístup. Klíč `CF_TOKEN` slouží ke čtení údajů z Cloudflare. Do přihlašovacího formuláře hubu ho nikdy nezadávej.
+
+1. Pro první přihlášení použij jedinečný `SETUP_CODE`. Vygeneruj ve správci hesel 40 náhodných písmen a číslic. Kód nevkládej do adresy, repozitáře ani zpráv.
+2. Pokud pole ve formuláři chybělo nebo kód vypršel, otevři v Cloudflare svůj Worker, *Settings → Variables and Secrets*. Přidej novou hodnotu typu *Secret* pod stejným názvem, potvrď nasazení a obnov stránku hubu. Platnost je 30 minut od vytvoření verze. Kód po každém pokusu o nové nastavení vyměň.
+3. Na své stálé adrese hubu zadej kód, vytvoř passkey a ještě jednou ji potvrď, třeba otiskem prstu. Po úspěchu odstraň u Workeru pouze `SETUP_CODE`, potvrď nasazení a vyzkoušej přihlášení v jiném okně. Hub si pamatuje spotřebovaný otisk.
+4. **Další zařízení** přihlas přes stávající passkey, třeba s pomocí telefonu. Ve *Správě přístupu* zvol *Přidat passkey na tomhle zařízení*. Při ztrátě jednoho zařízení jeho passkey odeber. Můžeš také odhlásit všechna zařízení.
+
+**Při ztrátě všech zařízení** se přihlas přímo do Cloudflare a nastav stejným postupem nový dočasný `RECOVERY_CODE`. Na stálé adrese hubu zvol *Na tomhle zařízení passkey nemám*. Potvrď nahrazení všech přístupů, vlož kód a vytvoř i ověř novou passkey. Dokud to nedokončíš, původní přístupy fungují. Po úspěchu hub odvolá staré passkey i relace. Hned odstraň `RECOVERY_CODE` u Workeru a ověř přihlášení. Samostatné klíče pro skripty tím nezrušíš. Obnovu nepřipravuj dopředu.
+
+Po aktualizaci fungují původní passkey dál. Ověř je před odebráním případného `WRITE_TOKEN`. Po vlastní úpravě konfigurace zachovej vazbu `version_metadata` s názvem `CF_VERSION_METADATA` ve `wrangler.jsonc` a použij všechny migrace včetně `0034`. Bez této vazby jednorázové kódy nefungují. Při změně domény použij postup obnovy. Pro běžnou výměnu zařízení databázi nevracej v čase.
 
 ## Než začneš
 
@@ -45,15 +67,19 @@ Soubory `weby.yml`, `wrangler.toml` a `.dev.vars` jsou jen na tvém počítači.
 
 ## Změna webů
 
-Uprav `weby.yml` a spusť:
+**Po instalaci tlačítkem** otevři *Weby → Správa webů*. Po volbě *Pozastavit* se měření a příjem hlášení zastaví. Tlačítkem *Obnovit hlídání* vrátíš stejný web s historií a původním klíčem. Volba *Odebrat* vyžaduje druhé potvrzení. Odvolá klíč, oddělí historii a vyhradí původní ID. Pokud později přidáš stejnou adresu, hub jí přidělí jiné ID.
+
+**Po instalaci z terminálu** uprav `weby.yml` a spusť
 
 ```bash
 npm run vydat
 ```
 
+Odebrání ze souboru web pozastaví. Při návratu stejného webu dodrž ID, adresu a repozitář. Při trvalém ukončení počkej, až web zmizí z aktivního přehledu. Pak spusť `node scripts/vyradit-web.mjs muj-web --remote` s ID svého webu. Příkaz jen ukáže stav. Trvalé vyřazení potvrdíš přidáním `--potvrdit=muj-web`. Pro místní D1 vynech `--remote`. Pro jiný projekt vždy zvol nové ID a nový klíč. Vyřazení nesmaže uloženou historii. Na původním webu odstraň jeho starý klíč.
+
 Chybu v zápisu uvidíš hned a nic se nenasadí. Samotnou kontrolu pustíš přes `npm run kontrola`. I při výpadku webu lze hub nainstalovat nebo vydat. Příkaz `kontrola` vypíše web a název nefunkčního pole a skončí s chybou.
 
-Do `url` uveď veřejnou stránku přes HTTPS. Hub přijme přesměrování mezi variantami s `www.` a bez něj nebo doplnění či odebrání koncového lomítka. Z kořene webu bez parametrů ověří i jazykovou variantu téhož hostitele, například `/cs/`. U jiného přesměrování nastav přímo cílovou adresu. Například návštěva přihlašovací stránky nepotvrdí návrat webu do provozu.
+Do `url` uveď veřejnou stránku přes HTTPS. Do `url`, `health_url`, `admin_url` i `gsc_property` patří adresa bez parametrů a části za `#`. Před aktualizací ověř, že web funguje na čisté adrese. Migrace původní nevyhovující adresu vyřadí z měření. Hub přijme přesměrování mezi variantami s `www.` a bez něj nebo doplnění či odebrání koncového lomítka. Z kořene webu bez parametrů ověří i jazykovou variantu téhož hostitele, například `/cs/`. U jiného přesměrování nastav přímo cílovou adresu. Například návštěva přihlašovací stránky nepotvrdí návrat webu do provozu.
 
 Volitelná adresa `health_url` má vracet JSON do 64 KiB. Vyzkoušej třeba `{"status":"healthy","issues":[]}`. Úspěch značí `ok`, `healthy` nebo `up`, varování `warn`, `warning` nebo `degraded` a problém `fail`, `error`, `unhealthy` nebo `down`. Otevřené potíže může aplikace popsat v seznamu `alerts` nebo `issues`. Neprázdný seznam u úspěšného stavu vyvolá varování. Přihlašovací údaje, jména lidí ani klíče do adres a odpovědí nepatří.
 
@@ -71,6 +97,8 @@ Příkazy `npm run wrangler -- secret put SLACK_WEBHOOK` a `npm run wrangler -- 
 Nejjednodušší je `npm run pruvodce` a volba **Upozornění e-mailem**. Hub pak posílá přes [Cloudflare Email Service](https://developers.cloudflare.com/email-service/). Na adresy, které jejich majitel potvrdil, je to zdarma i na tarifu Workers Free. Potřebuješ doménu s DNS u Cloudflare.
 
 Průvodce zapne odesílání ze subdomény `ops-hub.tvojedomena.cz` a Cloudflare pod ni přidá DNS záznamy. Ostatní pošta domény se nezmění. Do `wrangler.toml` přibude vazba `send_email` a hub nakonec pošle zkušební zprávu. Když Cloudflare doménu teprve připravuje, počkej až 15 minut a zkoušku zopakuj. Pokud Cloudflare zprávu přijme a ztratí se jeho odpověď, může e-mail přijít dvakrát.
+
+Ráno od osmi přijde souhrn s podrobnostmi včetně důvodů a termínů. Když chceš do pošty jen počty a odkaz do hubu, nastav v `[vars]` nebo v proměnných Workeru `DIGEST_COMPACT` na `1`. Změna se týká i opakovaného pokusu po chybě dopravy. Okamžitá upozornění a ostatní kanály zůstávají beze změny.
 
 #### Přes Resend
 
@@ -188,11 +216,32 @@ npm run wrangler -- secret put HEARTBEAT_URL
 
 ### Search Console
 
-Stejnému servisnímu účtu jako pro Analytics povol čtení příslušné služby v Search Console. Povol Search Console API, do `weby.yml` přidej `gsc_property` a v `wrangler.toml` nastav `GSC_ENABLED = "1"`. Pro samostatnou Search Console stačí klíč `GOOGLE_SA_JSON`, pole `ga4_property` není potřeba. Jedenkrát denně se načítají uzavřená data a po týdnech výběr 50 dotazů a stránek.
+Stejnému servisnímu účtu jako pro Analytics povol čtení příslušné služby v Search Console. Povol Search Console API, do `weby.yml` přidej `gsc_property` a v `wrangler.toml` nastav `GSC_ENABLED = "1"`. Pro samostatnou Search Console stačí klíč `GOOGLE_SA_JSON`, pole `ga4_property` není potřeba. Jednou denně se načtou počty kliknutí a zobrazení, míra prokliku a pozice. Při aktualizaci hub smaže staré žebříčky včetně kopií v detailu kontroly. Číselné řady zůstanou.
+
+Pokud potřebuješ i texty, zapni v `[vars]` zvlášť `GSC_QUERIES = "1"` pro dotazy nebo `GSC_PAGES = "1"` pro adresy. Za úplný týden se načte až 50 položek od každého zapnutého typu. V detailu webu je vidí jen správce. Text může obsahovat osobní údaj i po odstranění e-mailů a známých podob klíčů. Do souhrnů ho hub nepřidává.
+
+### Jak dlouho zůstávají údaje v hubu
+
+Denní úklid pracuje i při výpadku zdroje. Lhůty jsou v UTC a končí denním úklidem. Hub při čtení žebříčku navíc ověří oprávnění a lhůtu hned.
+
+| Co hub uchovává | K čemu údaje slouží a kdy se odstraní |
+|---|---|
+| Vybrané položky Search Console | Ve výchozím stavu jen číselné součty. Po zapnutí 28 dní pro dotazy a 84 dní pro adresy od pondělí vykazovaného týdne. Po vypnutí se přestanou zobrazovat a při dalším úklidu zmizí i z D1. |
+| Změny stavu kontrol, uzavřené poplachy, hodinová spotřeba, události účtu a oddělený archiv metrik | 90 dní pro dohledání příčiny výpadku nebo výkyvu. |
+| Denně měřené hodnoty a měsíční částky | Pro meziroční srovnání 400 kalendářních dní včetně dneška. U účtů aktuální měsíc a 24 předchozích. |
+| Aktuální výsledek, posouzení a jeho podklady | Po dobu řešení. Po 365 dnech od uzavření nebo archivace i poslední změny hub odstraní poznámky, citace, návrhy, podklady a autora i v historii. Zůstávají identifikátory, název, stavy a časy změn. |
+| Správcovské úkony a historie nasazení | 365 dní pro kontrolu změn přístupu a souvislostí s vydáním. |
+| Oprávnění | Relace a jednorázové výzvy do vypršení platnosti, veřejné klíče a otisky klíčů webů do odebrání. Záznamy o vyřazených ID, výmazech a otiscích jednorázových kódů zůstávají kvůli obnově a zákazu opětovného použití. |
+
+**Při výmazu** zkontroluj také původní zdroj, rozepsané a doručené zprávy, exporty, historii vlastního repozitáře a dostupné zálohy. Změna v D1 se do těchto kopií zpětně nepropíše. U zálohy, kterou nelze jednotlivě upravit, omez přístup do konce její platnosti a před návratem do provozu znovu uplatni výmazy. Vlastní evidence výmazů patří odděleně od obnovované D1. Zapisuj jen identifikátor, rozsah a čas, bez původního textu.
 
 ### Čtení pro asistenta
 
-`npm run vydat -- --mcp` vytvoří zvláštní `MCP_TOKEN`. Ve svém klientu zvol Streamable HTTP, adresu hubu s cestou `/v1/mcp` a hlavičku `Authorization` ve tvaru `Bearer <MCP_TOKEN>`. Za Cloudflare Access musí klient splnit také zásady Accessu. Dotazy čtou pouze přehledy, trendy, náklady a dostupné definice. Texty z webů a vyhledávacích dotazů považuj za nedůvěryhodné.
+`npm run vydat -- --mcp` vytvoří zvláštní `MCP_TOKEN`. Ve svém klientu zvol Streamable HTTP, adresu hubu s cestou `/v1/mcp` a hlavičku `Authorization` ve tvaru `Bearer <MCP_TOKEN>`. Za Cloudflare Access musí klient splnit také zásady Accessu. Základní oprávnění dovolí vypsat stav aktivních webů včetně adres a číselných přehledů. Texty z webů a vyhledávání považuj za nedůvěryhodné.
+
+V `[vars]` můžeš omezit dosah na několik ID, například `MCP_PROJECTS = "obchod,katalog"`. Výchozí `*` zahrne všechny aktivní weby. Prázdný nebo neplatný seznam nepovolí žádný. Pro další nástroje přidej třeba `MCP_SCOPES = "metric_trend,project_definitions"`. Trendy pokrývají 1 až 90 dnů a srovnání s předchozím obdobím. Volba `top_search` zpřístupní asistentovi výslovně zapnuté texty Search Console v době jejich uchování. Volba `costs` dovolí číst měsíční částky a odhady včetně historie aktivních účtů. Při výběru konkrétních ID se k nim započtou jen výslovně uvedená ID účtů. Po změně znovu nasaď Worker a zkontroluj výpis nástrojů i webů.
+
+Běžný `READ_TOKEN` zpřístupňuje celý přehled včetně historie, poznámek a financí. Nepoužívej ho ke sdílení části dat. Přístup přes Access lze zúžit na e-maily přihlášených správců nastavením `ACCESS_OWNER_ONLY = "1"` spolu s `ACCESS_WRITERS`. Toto omezení platí pro identitu Access. Případné další klíče mají vlastní oprávnění.
 
 Pokud chceš přidat popis kontrol, připrav v repozitáři vybraného webu soubory podle [ukázky služeb](priklady/ops/stack.yaml) a [ukázky kontrol](priklady/ops/monitors.yaml). Názvy `id` musí odpovídat hlášením z webu. Tyto soubory popisují existující měření. Odesílání výsledků nastavuješ odděleně.
 
@@ -226,11 +275,16 @@ Hub umí hlídat i to, co zvenku není vidět, třeba jestli proběhla noční z
    ```yaml
      - name: example.com
        sources:
-         - { id: zaloha, interval_min: 1440 }   # má se ozvat aspoň jednou denně
+         - id: zaloha
+           interval_min: 1440
+           required_checks:
+             zaloha.hotova: 1440
    ```
 2. Po prvním načtení webu v hubu spusť `node scripts/issue-token.mjs <id> --remote`. ID každého webu vypíše `npm run kontrola`. Příkaz vypíše cestu k souboru v `.wrangler/`. Jeho obsah přenes do tajné hodnoty `OPS_HUB_TOKEN` na webu a soubor smaž. Při výměně přidej `--obnovit` a hodnotu na webu hned nahraď. Původní přestane platit už vydáním nové. Pro místní D1 vynech `--remote`.
 3. Posílej stav podle vzoru `scripts/send-report.sh` pro Bash a curl. `OPS_HUB_URL` je adresa hubu s HTTPS bez cesty a `OPS_HUB_PROJECT` je ID webu. Do `OPS_HUB_MESSAGE` vlož stručný popis bez citlivých údajů. Kontrole dej vlastní jméno, třeba `zaloha.hotova`. Jména jako `web.build` a `security-headers` jsou v pořádku. Nepoužívej příponu `:silent`, předpony `hub:`, `hub.`, `cf.` a `finding:` ani přímo `web.uptime`, `web.health`, `security.alerts`, `security.triage`, `traffic.visits`, `ai.roboti`, `ambersight.summary`, `gsc.search`, `domain.expires`, `guard.policy`, `billing.actions` a `billing.railway`. Pro zdroj vynech `hub` a předpony `hub-`, `hub.` a `hub:`. Do `OPS_HUB_SOURCE` patří id zdroje z `weby.yml`. Když se zdroj odmlčí na dvojnásobek intervalu, hub to ohlásí.
 4. U každé zprávy přidej čas odeslání `sent_at` včetně pásma, například `2026-12-29T10:00:00Z`. Při opakování přenosu ho zachovej. Dvě různé kontroly mohou mít shodný čas. Ke stejnému času zdroje pošli všechny denní metriky v první zprávě. Jednotlivé kontroly mohou mít vlastní `observed_at` s časem měření. Zdroj dostane potvrzení `202` i při opakovaném doručení. Starší zpráva nezruší pozdější výpadek. Samostatně běžícím úlohám dej různá id zdrojů.
+
+Do `required_checks` uveď jen pravidelné kontroly a jejich interval v minutách. Když se zdroj hlásí a výsledek jedné takové kontroly chybí déle než dva její intervaly, hub tě jednou upozorní. Návrat potvrdí až její vlastní nové měření. Bez tohoto seznamu hlídá hub pouze pravidelnost zdroje. Odkazy ze zpráv zkrátí na původ. Text omezí na 250 znaků a zakryje běžné tvary přístupových údajů. Tajemství, údaje o lidech a obsah logů do hlášení neposílej.
 
 ## Aktualizace
 
@@ -249,12 +303,12 @@ Po úspěšných testech příkaz znovu porovná větev, soubory i nastavení. P
 
 ### Nová verze po instalaci tlačítkem
 
-Hub se jednou denně podívá, jestli vyšla nová verze. Když ano, ukáže na stránce, co přináší, a jednou ti o ní napíše do zapnutých kanálů. Sám nic nemění. Tlačítko **Co je nového** tě dovede k aktualizaci.
+Hub se každou hodinu podívá, jestli vyšla nová verze. Když ano, ukáže na stránce, co přináší, a jednou ti o ní napíše do zapnutých kanálů. Sám nic nemění. Tlačítko **Co je nového** tě dovede k aktualizaci.
 
-Poprvé je potřeba přípravu aktualizací zapnout, Cloudflare nesmí zapisovat soubory workflow:
+Poprvé je potřeba přípravu aktualizací zapnout, Cloudflare nesmí zapisovat soubory workflow. Hub to po instalaci připomene v pruhu **Zapni přípravu aktualizací** a dovede tě k oběma krokům:
 
-1. Ve svém repozitáři na GitHubu v *Settings → Actions → General* zapni *Allow GitHub Actions to create and approve pull requests* a ulož.
-2. V hubu v okně **Co je nového** otevři *Žádná změna tam nečeká → Vlož připravený soubor* a potvrď *Commit changes*. Ručně jde totéž přes *Add file → Create new file*: název `.github/workflows/aktualizace.yml`, obsah ze souboru `aktualizace-kopie.yml`.
+1. Ve svém repozitáři na GitHubu v *Settings → Actions → General* zapni *Allow GitHub Actions to create and approve pull requests* a ulož. Když volba nejde zapnout, zakazuje ji organizace, které repozitář patří. Povol ji v nastavení organizace, nebo krok přeskoč. Příprava pak skončí chybou, ve které najdeš odkaz k založení pull requestu.
+2. V hubu zvol v pruhu nahoře **Jak na to** (když už čeká nová verze, **Co je nového**) a *Vlož připravený soubor* a potvrď *Commit changes*. Ručně jde totéž přes *Add file → Create new file*: název `.github/workflows/aktualizace.yml`, obsah ze souboru `aktualizace-kopie.yml`.
 
 Od té chvíle se nové verze připravují každý den samy jako pull request s popisem změn.
 
@@ -286,7 +340,7 @@ Přehled převzatého kódu a jeho licencí je v souboru `THIRD-PARTY.md` v koř
 
 ## Hlídání účtu Cloudflare
 
-**Po instalaci tlačítkem** stačí jediný klíč `CF_TOKEN` a nic dalšího nenastavuješ. Hub podle něj najde účet a domény hlídaných webů. Čte spotřebu účtu, AI roboty, DNS a certifikáty. Když klíč chybí nebo vypršel, [vytvoř nový](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub) a ve svém Workeru ho ulož v *Settings → Variables and Secrets* jako *Secret* se jménem `CF_TOKEN`. Máš-li víc účtů, vyber při vytváření klíče jen ten, na kterém běží hub.
+**Ke čtení z Cloudflare po instalaci tlačítkem** stačí klíč `CF_TOKEN`. Přihlášení má [vlastní postup](#přihlášení-po-instalaci-tlačítkem). Hub podle něj najde účet a domény hlídaných webů. Čte spotřebu účtu, AI roboty, DNS a certifikáty. Když klíč chybí nebo vypršel, [vytvoř nový](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub) a ve svém Workeru ho ulož v *Settings → Variables and Secrets* jako *Secret* se jménem `CF_TOKEN`. Máš-li víc účtů, vyber při vytváření klíče jen ten, na kterém běží hub.
 
 Zbytek této části platí pro instalaci z terminálu, kde si rozsah vybíráš sám.
 
@@ -364,10 +418,34 @@ Pro statický web s npm je připravená [šablona kontroly aktualizace](opravy/R
 Volitelné části fungují nezávisle. Údaje zadávej ve `wrangler.toml` v sekci `[vars]`, vždy jako text v uvozovkách. Tajné klíče vkládej až po výzvě při instalaci. Při další změně nastavení použij `npm run vydat` a `npm run kontrola -- --nacist`.
 
 - **Registrace** se zapnou přes `npm run instalace -- --domeny` nebo hodnotou `DOMAINS_ENABLED = "1"`. Hub vyhledá registr podle [seznamu IANA](https://www.iana.org/assignments/rdap-dns/rdap-dns.xhtml) a předá mu pouze registrovatelnou doménu. Na týž název se ptá jednou i pro více webů. Termín kontroluje týdně, od 30 zbývajících dní denně. Varuje při 30 dnech, při 14 dnech hlásí problém. Při prvním spuštění může zbytek webů počkat ve frontě. Po 15 minutách hub zkusí další čtyři domény na stejném registru a respektuje dobu čekání požadovanou registrem. U sdíleného hostingu a registrů bez ověřitelného data se podívej do administrace poskytovatele.
-- **GitHub Actions** vyžaduje `GITHUB_BILLING_ACCOUNT = "user/jmeno"` pro osobní účet nebo `"org/jmeno"` pro organizaci. `npm run pristupy -- --actions` (případně s `--organizace`) nabídne zvláštní [čtecí oprávnění k vyúčtování](https://docs.github.com/en/rest/billing/usage). Zkontroluj Plan u uživatele či Administration u organizace. Neuděluj čtení kódu. `npm run instalace -- --actions` požádá o `GITHUB_BILLING_TOKEN`. Hub ukazuje minuty běhů před slevami a čistou částku za Actions včetně případných dalších účtovaných položek. Souhrnné API GitHubu se ještě může měnit.
+
+### Náklady na služby
+
+V horním pásu čti čísla zleva doprava. Třeba **12,00 → 18,00 USD** znamená dosud 12 dolarů a odhad 18 dolarů za celý měsíc. Plná linka ukazuje současnou částku a šrafování očekávaný přírůstek. Klikni na účet pro rozpis služeb. Vše uvidíš i na záložce **Náklady**. Bez připojených účtů se pás schová.
+
+Každý účet zapneš zvlášť. V kopii z tlačítka otevři u Workeru **Settings → Variables and Secrets**, přidej identifikátor jako text a odpovídající klíč jako **Secret**. V instalaci z terminálu napiš identifikátor do `[vars]` ve `wrangler.toml` a použij příkaz uvedený u služby. Klíč zadej až na výzvu. Uvidí-li hub víc uživatelů, náklady uvidí všichni s právem číst přehled.
+
+| Služba | Identifikátor | Samostatný klíč | Zapnutí z terminálu |
+|---|---|---|---|
+| Cloudflare | `CF_BILLING_ACCOUNT`, ID účtu o 32 znacích | `CF_BILLING_TOKEN` | `npm run vydat -- --naklady-cf` |
+| Vercel | `VERCEL_BILLING_TEAM`, ID týmu začínající `team_` | `VERCEL_BILLING_TOKEN` | `npm run vydat -- --naklady-vercel` |
+| GitHub | `GITHUB_BILLING_ACCOUNT` ve tvaru `user/jmeno` nebo `org/jmeno` | `GITHUB_BILLING_TOKEN` | `npm run vydat -- --actions` |
+
+- **Cloudflare** vyžaduje Billing Read jen pro daný účet. [Čtení cen](https://developers.cloudflare.com/api/billing/usage/methods/query/) je v novější verzi dostupné jen některým účtům, u ostatních hub sám použije [starší verzi](https://developers.cloudflare.com/api/billing/usage/methods/get-v1/). Částka obsahuje měřenou spotřebu, ne pevné předplatné. Při chybě 403 ověř oprávnění a ID účtu. Nepřidávej právo zápisu. Bez tohoto připojení můžeš pro odhad použít vlastní ceny v `cloudflare.json` u hodinového měření. Takovou částku poznáš podle znaku ≈ a označení **Vlastní ceny**. Neobsahuje služby, pro které jsi cenu nezadal.
+- **Vercel** poskytuje [denní výpis](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) týmu. Použij přístup [integrace s oprávněním Billing pro čtení](https://vercel.com/docs/integrations/create-integration/vercel-api-integrations) pro vybraný tým. Klíč omezený na projekt nestačí. Nepoužívej osobní přístup k celému účtu. Pokud nemáš vhodný klíč, ponech měření vypnuté. Po skončení platnosti klíč vyměň, hub ho sám neobnovuje.
+- **GitHub** poskytuje [měsíční souhrn](https://docs.github.com/en/rest/billing/usage) po slevách. `npm run pristupy -- --actions` nabídne odkaz na klíč. Vyber Plan pro čtení u osobního účtu nebo Administration pro čtení u organizace. Neuděluj přístup ke kódu. Pokud už měříš Actions, žádný nový klíč nepotřebuješ. Rozpočet `GITHUB_BUDGET_USD` se dál týká jen Actions.
+
+Po zapnutí ověř v **Měření**, že služba odpovídá. Hub načítá výpis jednou denně. V kopii z tlačítka má každý výpis samostatný běh. Rozsáhlý výpis může překročit výpočetní limit tarifu Free, upozornění na výpadky běží dál. **Obnovit** načte uložený výsledek, nové měření může správce spustit příkazem `npm run kontrola -- --nacist` při instalaci z terminálu. Odpojíš-li účet, odstraň jeho klíč i identifikátor.
+
+U **GitHubu** porovnej první číslo v pásu se sloupcem **Billed amount**. Rozbalením účtu uvidíš i hrubou částku (**Gross amount**) a slevy. Při úplných údajích odhad počítá s tempem za sedm uzavřených dnů v UTC. Na začátku měsíce používá jen dokončené dny tohoto měsíce. Pokud denní údaje chybějí, v detailu poznáš, že se použil průměr od začátku měsíce. Pro čtení měsíce a jednotlivých dnů stačí stejný klíč.
+
+U Cloudflare a Vercelu vychází odhad z uzavřených dnů od začátku měsíce. Cloudflare používá UTC, Vercel čas Los Angeles. Na začátku měsíce hub čeká na první položky. Pokud předtím nastal výpadek, poplach trvá až do úspěšného čtení. U všech tří služeb hub doplní i výpis za minulý měsíc. U Cloudflare značka **Část** znamená, že výpis obsahuje také položky bez účtu nebo v jiné měně. V součtu jsou jen částky v USD přiřazené tvému účtu. Chybějící či opožděné údaje poznáš podle popisku a pomlčky. Faktura se může lišit kvůli paušálu, kreditům, daním nebo jinému dni začátku účtování.
+
+### Další zúčtovací období
+
 - **Railway** potřebuje ID prostoru v `RAILWAY_WORKSPACE`. Přes `npm run instalace -- --railway` zadej do `RAILWAY_VIEW_TOKEN` přístup jen pro čtení vybraného prostoru, například přes [OAuth](https://docs.railway.com/integrations/oauth) s `workspace:viewer`. Pokud tato role neukáže spotřebu, ponech měření vypnuté. Nepředávej hubu osobní klíč k celému účtu. Při expiraci použij `npm run wrangler -- secret put RAILWAY_VIEW_TOKEN`. Hub čte jedinou částku `currentUsage` a začátek a konec zúčtovacího období. Výsledek porovnej s [přehledem Railway](https://docs.railway.com/cli/usage) pro stejné období.
 
-U obou účtů se částka načte denně. Pro upozornění na překročení rozpočtu nastav `GITHUB_BUDGET_USD` a případně `RAILWAY_BUDGET_USD` na kladnou částku s desetinnou tečkou. Odhad po prvním dni předpokládá stejné tempo výdajů, změnu slev, paušálů a budoucích cen nezná. Náklady v MCP vyhledávej podle měsíce, ve kterém období začalo. Při výpadku zkontroluj čas posledního měření.
+Railway sleduje hub denně zvlášť mimo měsíční pás. Pro upozornění na překročení rozpočtu nastav `RAILWAY_BUDGET_USD` na kladnou částku s desetinnou tečkou. Náklady v MCP vyhledávej podle měsíce, ve kterém období začalo.
 
 ## Rozdělení webů na jedné doméně
 
@@ -376,3 +454,30 @@ U dvou samostatných projektů na téže doméně nastav v `weby.yml` každému 
 Hub začne po změně rozsahu počítat novou časovou řadu. Údaje z předchozího rozsahu uloží odděleně, stejně jako při výměně zdroje návštěvnosti nebo služby Search Console. Srovnání týdnů se objeví po získání souvislých údajů.
 
 Pro samostatnou kontrolu použij `npm run srovnat-roboty -- RRRR-MM-DD` s přihlášeným Wranglerem a čtecím `CF_ANALYTICS_TOKEN` v prostředí terminálu. Den udává konec sedmidenního období v UTC. Uveď už uzavřený den se všemi sedmi dny v D1. Příkaz čte data přes [rozhraní AI Crawl Control](https://developers.cloudflare.com/ai-crawl-control/reference/graphql-api/) a vypíše součty a rozdíly v pořadí podle id projektu, bez domén a IP adres. Kód 0 znamená shodu, 2 odchylku nebo chybějící údaje a 1 chybu měření. Statistiky jsou vzorkované odhady, při odchylce měření zopakuj těsně po čerstvém načtení obou sad.
+
+## Návrat databáze v čase
+
+Při chybě programu vrať [verzi Workeru](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) kompatibilní se současným schématem. Ověř tajné proměnné a Access. Starou vazbu klíče, povolení dočasného kódu ani starý sběr textů neobnovuj. D1 zůstává na místě.
+
+[Time Travel v D1](https://developers.cloudflare.com/d1/reference/time-travel/) je samostatný zásah pro poškozená data. Přepíše i správné změny z pozdější doby. Zvaž jejich náhradu a schval konkrétní databázi, záložku i ztracené období. Cvič na místních vymyšlených datech přes `npm run test:obnova`. Následující skript sám žádnou zálohu nevrací.
+
+1. Zastav další nasazování a přímé zápisy do D1. Odeber z Workeru `SETUP_CODE` a `RECOVERY_CODE`. Nastav textovou proměnnou `MAINTENANCE` na `1`. Ověř HTTP 503 z API za přihlášením, jedinou verzi na 100 % a vyčkej doběhnutí rozpracovaných požadavků i úloh. Časovače v údržbě neposílají ani potvrzení nezávislému dohledu.
+2. **Ještě před návratem D1** zachyť platná oprávnění a záznamy o výmazech z aktuální databáze. Pro evidenci vytvoř soukromou složku mimo všechny repozitáře. Ulož si značku souboru odděleně. Značka ověřuje shodu obsahu, pravost evidence závisí na její ochraně.
+
+```bash
+mkdir -m 700 "$HOME/obnova-hubu"
+node scripts/obnova-pristupu.mjs ulozit "$HOME/obnova-hubu/pred-navratem.json" --remote
+```
+
+3. Ověř ještě bod návratu k současnému stavu. Teprve po schválení vrať požadovanou zálohu a doplň **aktuální** migrace včetně `0037` při stále vypnutém provozu. Ověř cíl a čas evidence. Zkontroluj počty v náhledu. Použij značku z kroku 2.
+
+```bash
+node scripts/obnova-pristupu.mjs nahled "$HOME/obnova-hubu/pred-navratem.json" --remote
+node scripts/obnova-pristupu.mjs uplatnit "$HOME/obnova-hubu/pred-navratem.json" --remote --potvrdit=ZNAČKA
+```
+
+4. Skript ukončí všechny relace a rozpracované výzvy. Nastaví zákaz starých kódů, zachová jen shodná zařízení a klíče aktivních webů ze zálohy i evidence, znovu uplatní trvalé vyřazení a pauzy. Vyčistí uložené žebříčky, rozepsaný souhrn, prošlé záznamy a evidované výmazy poznámek včetně historie. Úspěch ověřuje novým čtením. Chybějící přístupy ani novější weby sám nevytvoří.
+5. Odděleně zkontroluj Access, klíče uložené u poskytovatelů a ve Workeru, aktuální registr, vlastní ruční výmazy, platné příjemce, stav doručení a otevřené incidenty. Při chybějícím podkladu nebo neúplném výsledku ponech údržbu zapnutou. Pokud evidence chybí, před obnovením provozu odvolej všechny obnovené přístupy, vyměň tajné hodnoty a výmazy dolož z oddělených záznamů.
+6. Po ověření vypni údržbu, vyzkoušej nové přihlášení a zkontroluj ohlášení z webů a další plánovaný běh. Pokud nezbylo zařízení v instalaci z tlačítka, použij čerstvý jednorázový `SETUP_CODE`. Nové klíče vydej jen po kontrole jednotlivých webů.
+
+Bez `--remote` se pracuje pouze s místní D1. Soubor obsahuje otisky, ID a časy, chraň ho stejně jako zálohu, i když neobsahuje klíče ani text hlášení. Po skončení možnosti návratu k příslušné záloze ho bezpečně vyřaď. Skript pracuje s jedním příkazem D1 do [limitu velikosti SQL](https://developers.cloudflare.com/d1/platform/limits/). Při překročení limitu se zápis nespustí.

@@ -7,7 +7,7 @@ export function keyReaders(e: Partial<Env>) {
     { source: "cloudflare", label: "účet Cloudflare", enabled: !!e.CF_USAGE_TOKEN },
     { source: "security", label: "souhrn z GitHubu", enabled: !!(e.GITHUB_TOKEN && e.REGISTRY_REPO) },
     { source: "definitions", label: "definice kontrol", enabled: !!e.GITHUB_DEFINITIONS_TOKEN },
-    { source: "github-billing", label: "výdaje za GitHub Actions", enabled: !!e.GITHUB_BILLING_TOKEN },
+    { source: "github-billing", label: "výdaje za GitHub", enabled: !!e.GITHUB_BILLING_TOKEN },
   ];
 }
 

@@ -1,7 +1,6 @@
 // Přihlášení přes passkey (WebAuthn) v kopii z tlačítka Deploy to Cloudflare.
-// První passkey smí vytvořit jen ten, kdo zná klíč uložený u Workeru (CF_TOKEN). Adresu hubu může otevřít kdokoli
-// a bez toho by si hub přivlastnil první návštěvník.
-import { author, canRead, b64urlDecode, b64urlEncode, sameOriginWrite, session, SESSION_COOKIE, sha256Hex, timingSafeEqual } from "./auth";
+// První instalaci a úplnou obnovu potvrzuje vlastník samostatnou krátkodobou hodnotou.
+import { canRead, b64urlDecode, b64urlEncode, sameOriginWrite, session, SESSION_COOKIE, sha256Hex, timingSafeEqual } from "./auth";
 import { json, readJson } from "./http";
 import type { Env } from "./types";
 
@@ -9,7 +8,7 @@ const CHALLENGE_MS = 5 * 60_000,
   SESSION_DAYS = 30,
   MAX_PASSKEYS = 20;
 const utf8 = (s: string) => new TextEncoder().encode(s);
-type Purpose = "login" | "create";
+type Purpose = "login" | "create" | "confirm";
 type Body = Record<string, unknown>;
 
 const sha256 = async (data: BufferSource) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
@@ -20,29 +19,80 @@ const text = (body: Body, key: string, max = 4096) => {
 };
 const random = (bytes: number) => b64urlEncode(crypto.getRandomValues(new Uint8Array(bytes)));
 
-const ownerKeys = (env: Env) =>
-  [env.CF_TOKEN, env.WRITE_TOKEN].filter((k): k is string => !!k && k.length >= 32 && k !== env.READ_TOKEN && k !== env.MCP_TOKEN);
+type Grant = { purpose: "setup" | "recovery" | "device"; fingerprint: string; scope: string };
+const CODE_MS = 30 * 60_000;
 
-/** Porovnávají se otisky, délka zadané hodnoty tak nic neprozradí. */
-async function isOwner(req: Request, env: Env, code: unknown) {
-  if (typeof code === "string" && code && code.length <= 512) {
-    const given = await sha256Hex(code.trim());
-    for (const key of ownerKeys(env)) if (timingSafeEqual(given, await sha256Hex(key.trim()))) return true;
-    return false;
-  }
-  return !!(await author(req, env));
+function configuredCode(env: Env, recovery: boolean, now: number) {
+  const name = recovery ? "RECOVERY_CODE" : "SETUP_CODE";
+  const code = env[name]?.trim();
+  const version = env.CF_VERSION_METADATA;
+  if (!code || !/^[!-~]{32,128}$/.test(code) || !version?.id) return null;
+  // Žádné jiné oprávnění nesmí být současně instalační nebo obnovovací hodnotou.
+  if (Object.entries(env).some(([k,v]) => k !== name && typeof v === "string" && v.trim() === code))
+    return null;
+  const start = Date.parse(version.timestamp);
+  return start <= now ? { code, expires: start + CODE_MS, version: version.id } : null;
 }
 
-/** Co má přihlašovací stránka nabídnout. */
+function validCode(env: Env, recovery: boolean, now: number) {
+  const configured = configuredCode(env, recovery, now);
+  return configured && now < configured.expires ? configured : null;
+}
+
+/** Upevní původní lhůtu i u kódu, který vlastník dosud nepoužil. Další vydání ji nesmí prodloužit. */
+export async function rememberCodes(env: Env, now: number) {
+  for (const recovery of [false, true]) {
+    const candidate = configuredCode(env, recovery, now);
+    if (!candidate) continue;
+    await env.DB.prepare(
+      "INSERT INTO passkey_codes(fingerprint,purpose,host,expires_at) VALUES(?,?,'',?) ON CONFLICT DO NOTHING",
+    ).bind(await sha256Hex(candidate.code), recovery ? "recovery" : "setup", candidate.expires).run();
+  }
+}
+
+async function enrollment(req: Request, env: Env, body: Body, now: number, issue: boolean): Promise<Grant | null> {
+  const host = new URL(req.url).hostname;
+  if (body.code === undefined && body.recovery !== true) {
+    const hash = await session(req, env, true);
+    return hash ? { purpose: "device", fingerprint: hash, scope: "device:" + hash } : null;
+  }
+  const recovery = body.recovery === true;
+  const expected = validCode(env, recovery, now);
+  if (!expected || typeof body.code !== "string" || body.code.length > 512) return null;
+  const fingerprint = await sha256Hex(expected.code);
+  if (!timingSafeEqual(fingerprint, await sha256Hex(body.code.trim()))) return null;
+  const exists = !!await env.DB.prepare("SELECT 1 FROM passkeys LIMIT 1").first();
+  if (recovery !== exists) return null;
+  const purpose = recovery ? "recovery" : "setup";
+  // Až po prokázání správné hodnoty. Nové nasazení ani další výzva neposunou lhůtu.
+  if (issue) await env.DB.prepare(
+    `INSERT INTO passkey_codes(fingerprint,purpose,host,expires_at) VALUES(?,?,?,?)
+     ON CONFLICT(fingerprint) DO UPDATE SET host=excluded.host
+     WHERE host='' AND purpose=excluded.purpose AND used_at IS NULL AND expires_at>?`,
+  ).bind(fingerprint, purpose, host, expected.expires, now).run();
+  const available = await env.DB.prepare(
+    "SELECT 1 FROM passkey_codes WHERE fingerprint=? AND purpose=? AND host=? AND used_at IS NULL AND expires_at>?",
+  ).bind(fingerprint, purpose, host, now).first();
+  return available ? { purpose, fingerprint, scope: [purpose, expected.version, fingerprint].join(":") } : null;
+}
+
+/** Staré přihlášení funguje i po odstranění jednorázového kódu. */
 export async function passkeyState(req: Request, env: Env) {
-  const row = await env.DB.prepare("SELECT 1 FROM passkeys WHERE host=? LIMIT 1").bind(new URL(req.url).hostname).first();
-  const setup = ownerKeys(env).length > 0;
+  const host = new URL(req.url).hostname;
+  const row = await env.DB.prepare("SELECT count(*) n,coalesce(max(host=?),0) ready FROM passkeys")
+    .bind(host).first<{ n: number; ready: number }>();
+  const recovery = !!row?.n;
+  const now = Date.now();
+  const candidate = validCode(env, recovery, now);
+  const setup = !!candidate && !await env.DB.prepare(
+    "SELECT 1 FROM passkey_codes WHERE fingerprint=? AND ((host<>'' AND host<>?) OR purpose<>? OR used_at IS NOT NULL OR expires_at<=?)",
+  ).bind(await sha256Hex(candidate.code), host, recovery ? "recovery" : "setup", now).first();
   return {
-    ready: !!row,
+    ready: !!row?.ready,
     setup,
-    hint: setup
-      ? null
-      : "Hub nemá klíč, kterým by ověřil, že ti patří. V Cloudflare otevři Worker hubu, Settings, Variables and Secrets a přidej secret CF_TOKEN.",
+    recovery,
+    hint: row?.ready || setup ? null : "V Cloudflare otevři Worker hubu a přidej nový jednorázový kód do " +
+      (recovery ? "RECOVERY_CODE." : "SETUP_CODE."),
   };
 }
 
@@ -57,22 +107,22 @@ async function sign(key: string, payload: string) {
   return b64urlEncode(new Uint8Array(await crypto.subtle.sign("HMAC", k, utf8(payload))));
 }
 
-async function newChallenge(key: string, purpose: Purpose, now: number) {
+async function newChallenge(key: string, purpose: Purpose, now: number, origin: string, scope = "") {
   const payload = `${purpose}.${now + CHALLENGE_MS}.${random(16)}`;
-  return b64urlEncode(utf8(`${payload}.${await sign(key, payload)}`));
+  return b64urlEncode(utf8(`${payload}.${await sign(key, JSON.stringify([payload, origin, scope]))}`));
 }
 
 /** Ověří, že prohlížeč podepsal naši platnou výzvu na naší adrese a uživatel se zařízení prokázal. */
-async function verifyClient(req: Request, env: Env, purpose: Purpose, clientData: Uint8Array, authData: Uint8Array, now: number) {
+async function verifyClient(req: Request, env: Env, purpose: Purpose, clientData: Uint8Array, authData: Uint8Array, now: number, scope = "") {
   const url = new URL(req.url);
   const client = JSON.parse(new TextDecoder().decode(clientData)) as Body;
-  if (client.type !== (purpose === "login" ? "webauthn.get" : "webauthn.create") || client.origin !== url.origin || client.crossOrigin === true)
+  if (client.type !== (purpose === "create" ? "webauthn.create" : "webauthn.get") || client.origin !== url.origin || client.crossOrigin === true)
     return null;
   const challenge = text(client, "challenge", 512);
   const [kind, until, nonce, mac, extra] = new TextDecoder().decode(b64urlDecode(challenge)).split(".");
   const key = await secret(env, false);
   if (!key || !mac || extra !== undefined || kind !== purpose || !(Number(until) > now)) return null;
-  if (!timingSafeEqual(mac, await sign(key, `${kind}.${until}.${nonce}`))) return null;
+  if (!timingSafeEqual(mac, await sign(key, JSON.stringify([`${kind}.${until}.${nonce}`, url.origin, scope])))) return null;
   // 32 bajtů otisku domény, bajt příznaků, 4 bajty počítadla. Počítadlo synchronizované passkeys nepoužívají.
   if (authData.length < 37) return null;
   const host = await sha256(utf8(url.hostname));
@@ -80,7 +130,7 @@ async function verifyClient(req: Request, env: Env, purpose: Purpose, clientData
   const present = 1,
     verified = 4;
   if ((authData[32] & present) === 0 || (authData[32] & verified) === 0) return null;
-  return { challenge: await sha256Hex(challenge), until: Number(until) };
+  return { challenge: await sha256Hex(challenge), until: Number(until), issuer: key };
 }
 
 /** Podpis ES256 posílá prohlížeč v DER, WebCrypto čeká dvě čísla po 32 bajtech. */
@@ -111,19 +161,6 @@ const importKey = (alg: number, spki: Uint8Array<ArrayBuffer>) =>
     ["verify"],
   );
 
-async function startSession(env: Env, passkey: string, now: number) {
-  const token = random(32);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM sessions WHERE expires_at<=?").bind(now),
-    env.DB.prepare("DELETE FROM passkey_used WHERE expires_at<=?").bind(now),
-    env.DB.prepare("INSERT INTO sessions(token_sha256,passkey_id,expires_at) VALUES(?,?,?)").bind(
-      await sha256Hex(token),
-      passkey,
-      now + SESSION_DAYS * 86_400_000,
-    ),
-  ]);
-  return cookie(token, SESSION_DAYS * 86_400);
-}
 const cookie = (value: string, age: number) =>
   `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Strict`;
 function withCookie(body: unknown, value: string) {
@@ -132,30 +169,83 @@ function withCookie(body: unknown, value: string) {
   return r;
 }
 
+/** Potvrzení soukromým klíčem nového zařízení musí přijít ještě před výměnou přístupů. */
+async function verifySignature(alg: number, publicKey: string, assertion: Body, authData: Uint8Array<ArrayBuffer>, clientData: Uint8Array<ArrayBuffer>) {
+  const key = await importKey(alg, b64urlDecode(publicKey));
+  const signature = b64urlDecode(text(assertion, "signature"));
+  const signed = new Uint8Array(authData.length + 32);
+  signed.set(authData);
+  signed.set(await sha256(clientData), authData.length);
+  return alg === -7
+    ? crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, rawSignature(signature), signed)
+    : crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, signed);
+}
+
+const rejected = () => json({ error: "Kód není platný. Ověř jeho účel, platnost a správnou adresu hubu." }, 403);
+
 async function register(req: Request, env: Env, body: Body, now: number) {
-  if (!(await isOwner(req, env, body.code))) return json({ error: "Klíč nesouhlasí." }, 403);
+  const grant = await enrollment(req, env, body, now, false);
+  if (!grant) return rejected();
   const id = text(body, "id", 1400),
     alg = body.alg,
     authData = b64urlDecode(text(body, "authData")),
     publicKey = text(body, "publicKey");
   if (alg !== -7 && alg !== -257) return json({ error: "Zařízení nabídlo nepodporovaný typ klíče." }, 400);
-  if (!(await verifyClient(req, env, "create", b64urlDecode(text(body, "clientData")), authData, now)))
+  const proof = await verifyClient(req, env, "create", b64urlDecode(text(body, "clientData")), authData, now, grant.scope);
+  if (!proof || authData.length < 56 || !(authData[32] & 0x40))
     return json({ error: "Passkey se nepodařilo ověřit. Obnov stránku a zkus to znovu." }, 400);
-  // Za hlavičkou je 16 bajtů typu zařízení, délka a samotné označení passkey.
   const length = (authData[53] << 8) | authData[54];
-  if (b64urlEncode(authData.subarray(55, 55 + length)) !== id) return json({ error: "Neplatná passkey." }, 400);
-  // Veřejný klíč posílá prohlížeč už rozbalený. Kdo ho sem smí poslat, prokázal, že mu hub patří.
-  await importKey(alg, b64urlDecode(publicKey));
-  const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 60) : "Passkey";
-  const saved = await env.DB.prepare(
-    `INSERT INTO passkeys(id,public_key,alg,host,name,created_at)
-     SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM passkeys)<${MAX_PASSKEYS} ON CONFLICT(id) DO NOTHING`,
-  )
-    .bind(id, publicKey, alg, new URL(req.url).hostname, name, new Date(now).toISOString())
-    .run();
-  if (!saved.meta.changes) return json({ error: "Passkey už je uložená, nebo jich je příliš mnoho." }, 409);
-  // Kdo přidává další zařízení, už přihlášený je. Přihlášení klíčem se nesmí potichu změnit na třicetidenní.
-  return body.code === undefined ? json({ ok: true }) : withCookie({ ok: true }, await startSession(env, id, now));
+  if (!length || 55 + length > authData.length || b64urlEncode(authData.subarray(55, 55 + length)) !== id)
+    return json({ error: "Neplatná passkey." }, 400);
+  const confirmation = body.confirm as Body;
+  if (confirmation?.id !== id) return rejected();
+  const data = b64urlDecode(text(confirmation, "authData"));
+  const client = b64urlDecode(text(confirmation, "clientData"));
+  if (!(await verifyClient(req, env, "confirm", client, data, now, proof.challenge)) ||
+      !(await verifySignature(alg, publicKey, confirmation, data, client))) return rejected();
+
+  const host = new URL(req.url).hostname, stamp = new Date(now).toISOString();
+  const name = typeof body.name === "string" && /^(iPhone|iPad|Android|Windows|Mac|Linux|Zařízení)$/.test(body.name)
+    ? body.name : "Passkey";
+  const code = grant.purpose !== "device";
+  const replace = grant.purpose === "recovery";
+  const condition = code
+    ? `EXISTS(SELECT 1 FROM passkey_codes WHERE fingerprint=? AND host=? AND expires_at>? AND purpose=? AND used_at IS NULL)
+       AND ${replace ? "" : "NOT "}EXISTS(SELECT 1 FROM passkeys)`
+    : `EXISTS(SELECT 1 FROM sessions s JOIN passkeys p ON p.id=s.passkey_id
+       WHERE s.token_sha256=? AND p.host=? AND s.expires_at>?) AND (SELECT count(*) FROM passkeys)<${MAX_PASSKEYS}`;
+  // expires_at je NOT NULL. Změna oprávnění během ověření, dvojí výzva nebo
+  // opakování kódu tedy zruší celou transakci včetně případného odvolání zařízení.
+  const statements = [
+    env.DB.prepare(`INSERT INTO passkey_used(challenge,expires_at)
+      VALUES(?,CASE WHEN ${condition} AND NOT EXISTS(SELECT 1 FROM passkeys WHERE id=?)
+        AND EXISTS(SELECT 1 FROM passkey_secret WHERE id=1 AND secret=?) THEN ? END)`)
+      .bind(proof.challenge, grant.fingerprint, host, now, ...(code ? [grant.purpose] : []), id, proof.issuer, proof.until),
+    env.DB.prepare("DELETE FROM passkey_used WHERE expires_at<=?").bind(now),
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at<=?").bind(now),
+  ];
+  if (code) statements.push(env.DB.prepare("UPDATE passkey_codes SET used_at=? WHERE fingerprint=?").bind(now, grant.fingerprint));
+  if (replace) statements.push(
+    env.DB.prepare("DELETE FROM sessions"),
+    env.DB.prepare("DELETE FROM passkeys"),
+    env.DB.prepare("UPDATE passkey_secret SET secret=? WHERE id=1").bind(random(32)),
+    env.DB.prepare("UPDATE passkey_codes SET used_at=? WHERE used_at IS NULL").bind(now),
+  );
+  statements.push(
+    env.DB.prepare("INSERT INTO passkeys(id,public_key,alg,host,name,created_at) VALUES(?,?,?,?,?,?)")
+      .bind(id, publicKey, alg, host, name, stamp),
+    env.DB.prepare("INSERT INTO admin_events(at,action) VALUES(?,?)").bind(stamp, grant.purpose),
+  );
+  const token = code ? random(32) : "";
+  if (code) statements.push(env.DB.prepare("INSERT INTO sessions(token_sha256,passkey_id,expires_at) VALUES(?,?,?)")
+    .bind(await sha256Hex(token), id, now + SESSION_DAYS * 86_400_000));
+  try {
+    await env.DB.batch(statements);
+  } catch (e) {
+    if (!/constraint|unique/i.test(String(e))) throw e;
+    return json({ error: "Oprávnění nebo zařízení se mezitím změnilo. Ověř přihlášení." }, 409);
+  }
+  return code ? withCookie({ ok: true }, cookie(token, SESSION_DAYS * 86_400)) : json({ ok: true });
 }
 
 async function login(req: Request, env: Env, body: Body, now: number) {
@@ -166,25 +256,27 @@ async function login(req: Request, env: Env, body: Body, now: number) {
   if (!row) return json({ error: "Tuhle passkey hub nezná. Možná byla odebraná." }, 403);
   const clientData = b64urlDecode(text(body, "clientData")),
     authData = b64urlDecode(text(body, "authData")),
-    signature = b64urlDecode(text(body, "signature"));
-  const proof = await verifyClient(req, env, "login", clientData, authData, now);
-  if (!proof) return failed();
-  const signed = new Uint8Array(authData.length + 32);
-  signed.set(authData);
-  signed.set(await sha256(clientData), authData.length);
-  const key = await importKey(row.alg, b64urlDecode(row.public_key));
-  const valid =
-    row.alg === -7
-      ? await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, rawSignature(signature), signed)
-      : await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, signed);
-  if (!valid) return failed();
+    proof = await verifyClient(req, env, "login", clientData, authData, now);
+  if (!proof || !(await verifySignature(row.alg, row.public_key, body, authData, clientData))) return failed();
   // Zapisuje se až po ověřeném podpisu. Druhé použití stejné výzvy neprojde.
-  const used = await env.DB.prepare("INSERT INTO passkey_used(challenge,expires_at) VALUES(?,?) ON CONFLICT(challenge) DO NOTHING")
-    .bind(proof.challenge, proof.until)
-    .run();
-  if (!used.meta.changes) return failed();
-  await env.DB.prepare("UPDATE passkeys SET last_used_at=? WHERE id=?").bind(new Date(now).toISOString(), row.id).run();
-  return withCookie({ ok: true }, await startSession(env, row.id, now));
+  const token = random(32);
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO passkey_used(challenge,expires_at)
+        SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM passkeys WHERE id=? AND host=? AND public_key=?)
+          AND EXISTS(SELECT 1 FROM passkey_secret WHERE id=1 AND secret=?) THEN ? END`)
+        .bind(proof.challenge, row.id, new URL(req.url).hostname, row.public_key, proof.issuer, proof.until),
+      env.DB.prepare("UPDATE passkeys SET last_used_at=? WHERE id=?").bind(new Date(now).toISOString(), row.id),
+      env.DB.prepare("DELETE FROM sessions WHERE expires_at<=?").bind(now),
+      env.DB.prepare("DELETE FROM passkey_used WHERE expires_at<=?").bind(now),
+      env.DB.prepare("INSERT INTO sessions(token_sha256,passkey_id,expires_at) VALUES(?,?,?)")
+        .bind(await sha256Hex(token), row.id, now + SESSION_DAYS * 86_400_000),
+    ]);
+  } catch (e) {
+    if (!/constraint|unique/i.test(String(e))) throw e;
+    return failed();
+  }
+  return withCookie({ ok: true }, cookie(token, SESSION_DAYS * 86_400));
 }
 
 export async function handlePasskey(req: Request, env: Env, now = Date.now()): Promise<Response> {
@@ -193,8 +285,8 @@ export async function handlePasskey(req: Request, env: Env, now = Date.now()): P
   if (action === "" && req.method === "GET") {
     if (!(await canRead(req, env))) return json({ error: "nepřihlášen" }, 401);
     // Čtenář se dozví jen to, že zařízení nespravuje, a stránka mu nechá pole pro klíč.
-    if (!(await author(req, env))) return json({ session: false, items: null });
     const current = await session(req, env);
+    if (!current) return json({ session: false, items: null });
     const { results } = await env.DB.prepare("SELECT id,name,created_at,last_used_at FROM passkeys WHERE host=? ORDER BY created_at")
       .bind(url.hostname)
       .all<{ id: string }>();
@@ -208,15 +300,22 @@ export async function handlePasskey(req: Request, env: Env, now = Date.now()): P
   const body = parsed.body as Body;
   try {
     if (action === "/challenge") {
+      if (body.purpose !== "login" && body.purpose !== "create") return json({ error: "Neznámý účel." }, 400);
       const create = body.purpose === "create";
-      if (create && !(await isOwner(req, env, body.code)))
-        return json({ error: "Klíč nesouhlasí. Vlož hodnotu, kterou máš u Workeru uloženou jako CF_TOKEN." }, 403);
-      const key = await secret(env, create);
+      const grant = create ? await enrollment(req, env, body, now, true) : null;
+      if (create && !grant) return rejected();
+      // Návrat D1 zneplatnil všechny dřívější výzvy. Ponechané zařízení
+      // dostane čerstvou výzvu. U prázdné instalace login nic nezapisuje.
+      let key = await secret(env, create);
+      if (!create && !key && await env.DB.prepare("SELECT 1 FROM passkeys WHERE host=? LIMIT 1").bind(url.hostname).first())
+        key = await secret(env, true);
       if (!key) return json({ error: "Hub ještě nemá žádnou passkey." }, 409);
       const known = create
         ? (await env.DB.prepare("SELECT id FROM passkeys WHERE host=?").bind(url.hostname).all<{ id: string }>()).results.map((p) => p.id)
         : [];
-      return json({ challenge: await newChallenge(key, create ? "create" : "login", now), host: url.hostname, known });
+      const challenge = await newChallenge(key, create ? "create" : "login", now, url.origin, grant?.scope);
+      const confirm = create ? await newChallenge(key, "confirm", now, url.origin, await sha256Hex(challenge)) : undefined;
+      return json({ challenge, confirm, host: url.hostname, known });
     }
     if (action === "/register") return await register(req, env, body, now);
     if (action === "/login") return await login(req, env, body, now);
@@ -225,15 +324,24 @@ export async function handlePasskey(req: Request, env: Env, now = Date.now()): P
       if (token) await env.DB.prepare("DELETE FROM sessions WHERE token_sha256=?").bind(token).run();
       return withCookie({ ok: true }, cookie("", 0));
     }
+    if (action === "/logout-all") {
+      const current = await session(req, env, true);
+      if (!current) return json({ error: "Přihlas se přes passkey." }, 403);
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM sessions WHERE EXISTS(SELECT 1 FROM sessions WHERE token_sha256=?)").bind(current),
+        env.DB.prepare("INSERT INTO admin_events(at,action) SELECT ?,'logout-all' WHERE changes()>0").bind(new Date(now).toISOString()),
+      ]);
+      return withCookie({ ok: true }, cookie("", 0));
+    }
     if (action === "/remove") {
-      if (!(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
+      const current = await session(req, env, true);
+      if (!current) return json({ error: "Přihlas se přes passkey." }, 403);
       const id = text(body, "id", 1400);
       const [removed] = await env.DB.batch([
-        env.DB.prepare("DELETE FROM passkeys WHERE id=? AND host=? AND (SELECT count(*) FROM passkeys WHERE host=?)>1").bind(
-          id,
-          url.hostname,
-          url.hostname,
-        ),
+        env.DB.prepare(`DELETE FROM passkeys WHERE id=? AND host=? AND (SELECT count(*) FROM passkeys WHERE host=?)>1
+          AND EXISTS(SELECT 1 FROM sessions WHERE token_sha256=? AND expires_at>?)`)
+          .bind(id, url.hostname, url.hostname, current, now),
+        env.DB.prepare("INSERT INTO admin_events(at,action) SELECT ?,'device-removed' WHERE changes()>0").bind(new Date(now).toISOString()),
         env.DB.prepare("DELETE FROM sessions WHERE passkey_id NOT IN (SELECT id FROM passkeys)"),
       ]);
       return removed.meta.changes

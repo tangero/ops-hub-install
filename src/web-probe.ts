@@ -1,11 +1,11 @@
 // Instalátor načítá tento modul přímo v Node.js. Stejná pravidla používá Worker.
 import { readText } from "./http.ts";
-import { safeError } from "./redact.ts";
+import { displayLink, safeError } from "./redact.ts";
 import type { CheckState, ReportCheck } from "./types";
 
 const TIMEOUT_MS = 10_000;
 const MAX_HEALTH_BYTES = 64 * 1024;
-type Probe = { status: number; ms: number; text: string; tooLarge?: boolean } | { error: string };
+type Probe = { status: number; ms: number; text: string; tooLarge?: boolean; empty?: boolean } | { error: string };
 
 // Na veřejné úvodní stránce lze ověřit i přesun na jazykovou variantu.
 // Cizí doména ani odpověď přihlášení nepotvrdí dostupnost původní stránky.
@@ -23,6 +23,33 @@ function canonical(from: URL, response: Response, health: boolean): URL | null {
   if (from.search && to.origin !== from.origin) return null;
   to.hash = "";
   return to;
+}
+
+/** Má stránka co ukázat? Obsah sestavený skriptem odsud nepoznáme, stránku se skriptem proto za prázdnou nepovažujeme. */
+export function hasContent(html: string) {
+  const text = html.replace(/^\uFEFF/, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  if (/<(?:script|img|svg|picture|canvas|video|audio|iframe|frame|object|embed|input|button)\b|http-equiv\s*=\s*["']?refresh/i.test(text)) return true;
+  return !!text
+    .replace(/<(title|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, "")
+    .replace(/<[^>]*(?:>|$)/g, "")
+    .replace(/&nbsp;|&#160;/gi, "")
+    .trim();
+}
+
+/** Čte jen do prvního obsahu, zbytek stránky se nestahuje. */
+async function isBlank(r: Response) {
+  const reader = r.body?.getReader();
+  if (!reader) return true;
+  const decoder = new TextDecoder();
+  let html = "";
+  while (html.length < MAX_HEALTH_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) return true;
+    html += decoder.decode(value, { stream: true });
+    if (hasContent(html)) break;
+  }
+  await reader.cancel();
+  return false;
 }
 
 async function probeOnce(url: string, readBody: boolean, meter: { requests: number }): Promise<Probe> {
@@ -55,6 +82,7 @@ async function probeOnce(url: string, readBody: boolean, meter: { requests: numb
           ? { status: r.status, ms, text: "", tooLarge: body.error.status === 413 }
           : { status: r.status, ms, text: body.content };
       }
+      if (r.status === 200) return { status: 200, ms, text: "", empty: await isBlank(r) };
       await r.body?.cancel();
       return { status: r.status, ms, text: "" };
     }
@@ -82,16 +110,17 @@ const unexpected = (status: number) =>
     : `HTTP ${status} · chybí výsledná odpověď`;
 
 export function uptimeCheck(url: string, p: Probe): ReportCheck {
-  const base = { id: "web.uptime", area: "web", link: url };
+  const base = { id: "web.uptime", area: "web", link: displayLink(url, true) };
   if ("error" in p) return { ...base, state: "fail", message: `nedostupný: ${p.error}` };
   if (p.status < 200 || (p.status >= 300 && p.status < 400))
     return { ...base, state: "unknown", waiting: p.status >= 300, message: unexpected(p.status) };
+  if (p.empty) return { ...base, state: "fail", message: "HTTP 200, ale stránka je prázdná" };
   return { ...base, state: p.status < 300 ? "ok" : "fail", value: p.ms, unit: "ms", message: `HTTP ${p.status}` };
 }
 
 /** Úplné čtení vyžaduje známý status. Aktivní problém v seznamu má přednost před stavem ok. */
 export function healthCheck(url: string, p: Probe): ReportCheck {
-  const base = { id: "web.health", area: "zdraví", link: url };
+  const base = { id: "web.health", area: "zdraví", link: displayLink(url, true) };
   if ("error" in p) return { ...base, state: "fail", message: `kontrola neodpovídá: ${p.error}` };
   if (p.status < 200 || (p.status >= 300 && p.status < 400))
     return { ...base, state: "unknown", waiting: p.status >= 300, message: unexpected(p.status) };
@@ -109,8 +138,8 @@ export function healthCheck(url: string, p: Probe): ReportCheck {
   const problems = items
     .filter((t): t is string => typeof t === "string" && !!t.trim())
     .slice(0, 8)
-    .map((t) => safeError(t.slice(0, 1000)).trim());
-  const message = [...new Set(problems)].join("; ").slice(0, 500);
+    .map((t) => safeError(t, undefined, 250).trim());
+  const message = [...new Set(problems)].join("; ").slice(0, 250);
   if (p.status >= 400) return { ...base, state: "fail", message: message || `HTTP ${p.status}` };
   if (p.tooLarge) return { ...base, state: "unknown", message: "odpověď kontroly přesáhla 64 KiB" };
   if (!declared) return { ...base, state: "unknown", message: "nečitelná odpověď kontroly, ověř JSON a pole status" };
@@ -130,7 +159,7 @@ export async function measureAddress(url: string, health: boolean) {
   const meter = { requests: 0 };
   const first = await probeOnce(url, health, meter);
   const initial = meter.requests;
-  const retry = "error" in first || first.status >= 500;
+  const retry = "error" in first || first.status >= 500 || first.empty;
   const p = retry ? await probeOnce(url, health, meter) : first;
   const check = health ? healthCheck(url, p) : uptimeCheck(url, p);
   const summary =
@@ -138,7 +167,7 @@ export async function measureAddress(url: string, health: boolean) {
       ? p.error
       : p.status >= 400
         ? `HTTP ${p.status}`
-        : !health || check.state === "unknown"
+        : !health || p.empty || check.state === "unknown"
           ? check.message
           : check.state === "fail"
             ? "aplikace hlásí problém"

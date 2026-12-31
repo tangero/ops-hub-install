@@ -1,5 +1,6 @@
 import { safeError } from "./redact";
 import { keyTitle } from "./keys";
+import { checkTitle, guidance } from "./guidance";
 import { sha256Hex } from "./auth";
 import { readJson, readText } from "./http";
 import type { Release } from "./release-format";
@@ -23,6 +24,7 @@ interface AlertRow {
   recurred: number;
   title: string | null;
   gap_since: string | null;
+  evidence: string | null;
 }
 
 export interface Notification {
@@ -32,6 +34,7 @@ export interface Notification {
   summary?: string;
   findingId?: number;
   detail?: string;
+  advice?: string;
 }
 
 /** Co poslat: nové alerty, připomínky po 24 h, návrat do ok (jen u alertů, o kterých už šla zpráva). */
@@ -46,7 +49,7 @@ export async function pendingNotifications(
     .prepare(
       `SELECT a.id,a.project_id,a.check_id,a.opened_at,a.closed_at,a.muted_until,a.message,
       coalesce(d.last_sent,CASE WHEN ?='email' THEN a.last_notified_at END) AS last_notified_at,
-      d.remind_due,d.recovery_sent,f.id AS finding_id,f.source,f.title,f.gap_since,
+      d.remind_due,d.recovery_sent,f.id AS finding_id,f.source,f.title,f.gap_since,f.evidence,
       EXISTS(SELECT 1 FROM alerts newer WHERE newer.project_id=a.project_id AND newer.check_id=a.check_id AND newer.id>a.id) recurred
     FROM enabled_alerts a LEFT JOIN deliveries d ON d.alert_id=a.id AND d.channel=?
     LEFT JOIN enabled_findings f ON f.project_id=a.project_id AND
@@ -65,7 +68,7 @@ export async function pendingNotifications(
   const out: Notification[] = [];
   for (const a of results) {
     if (!a.closed_at && a.muted_until && Date.parse(a.muted_until) > now.getTime()) continue;
-    const label = keyTitle(a.check_id) ?? `${a.project_id} · ${a.title || a.check_id}`;
+    const label = keyTitle(a.check_id) ?? `${a.project_id} · ${(a.title && a.title !== a.check_id && a.title) || checkTitle(a.check_id) || a.check_id}${a.check_id.endsWith(":silent") ? ` (${a.check_id.slice(0, -7)})` : ""}`;
     const extra = a.message && a.message !== a.title ? ` · ${a.message}` : "";
     let kind: Notification["kind"], summary: string;
     if (a.closed_at) {
@@ -77,7 +80,7 @@ export async function pendingNotifications(
     } else if (!a.last_notified_at || a.remind_due) {
       kind = "open";
       summary = `🔴 ${label}`;
-    } else if (now.getTime() - Date.parse(a.last_notified_at) >= REMIND_AFTER_MS) {
+    } else if (!a.check_id.startsWith("hub:missing:") && now.getTime() - Date.parse(a.last_notified_at) >= REMIND_AFTER_MS) {
       kind = "remind";
       summary = `🔴 ${label} · od ${a.opened_at.slice(0, 16)}Z`;
     } else continue;
@@ -90,6 +93,8 @@ export async function pendingNotifications(
       text: summary + (kind === "open" ? extra : ""),
       ...(a.finding_id ? { findingId: a.finding_id } : {}),
       ...(detail ? { detail } : {}),
+      // Rada je vlastní text hubu, nic z odpovědi webu v ní není.
+      ...(kind === "open" ? { advice: guidance(a.source === "security" || a.check_id.startsWith("finding:") ? "security.alerts" : a.check_id, a.evidence ? JSON.parse(a.evidence) : undefined).action } : {}),
     });
   }
   return out;
@@ -124,7 +129,7 @@ export function buildEmail(list: Notification[], hubUrl?: string): { subject: st
     .map((n) => {
       const title = esc(n.summary ?? safeError(n.text));
       const label = home && n.findingId ? `<a href="${home}#nalezy/${n.findingId}">${title}</a>` : title;
-      return `<li>${label}${n.detail ? " · " + esc(n.detail) : ""}</li>`;
+      return `<li>${label}${n.detail ? " · " + esc(n.detail) : ""}${n.advice ? `<br><strong>Co udělat:</strong> ${esc(n.advice)}` : ""}</li>`;
     })
     .join("");
   const link = home ? `<p><a href="${home}">Otevřít ops-hub</a></p>` : "";

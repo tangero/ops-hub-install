@@ -27,6 +27,8 @@ const port = await freePort(),
   output = process.env.SNIMKY ? resolve(process.env.SNIMKY) : temp,
   cfg = join(temp, "wrangler.json"),
   read = randomBytes(28).toString("hex"),
+  setup = randomBytes(28).toString("hex"),
+  recovery = randomBytes(28).toString("hex"),
   write = randomBytes(28).toString("hex");
 mkdirSync(output, { recursive: true });
 writeFileSync(
@@ -36,7 +38,8 @@ writeFileSync(
     main: resolve("src/button.ts"),
     compatibility_date: "2026-12-01",
     assets: { directory: resolve("public"), binding: "ASSETS", run_worker_first: ["/v1/*"] },
-    vars: { READ_TOKEN: read, WRITE_TOKEN: write, TELEGRAM_BOT_TOKEN: "1:zkouska" },
+    version_metadata: { binding: "CF_VERSION_METADATA" },
+    vars: { READ_TOKEN: read, WRITE_TOKEN: write, SETUP_CODE: setup, RECOVERY_CODE: recovery, TELEGRAM_BOT_TOKEN: "1:zkouska" },
     d1_databases: [
       {
         binding: "DB",
@@ -185,11 +188,41 @@ try {
     await page.click("#close");
     await page.click("#refresh");
     await page.locator("#release").waitFor({ state: "hidden" });
+    // Bez zapnuté přípravy upozorní i bez nové verze a dovede rovnou k postupu.
+    const unprepared = async (waiting) => {
+      await page.route("**/v1/monitoring", async (r) => {
+        const response = await r.fetch(), body = await response.json();
+        await r.fulfill({ response, json: { ...body, release: { ...body.release, waiting, repo: "ukazka/ops-hub", prepared: false } } });
+      }, { times: 1 });
+      await page.click("#refresh");
+      await page.locator("#release").waitFor();
+    };
+    await page.locator("#release").waitFor({ state: "hidden" });
+    await unprepared([]);
+    await page.getByText("Zapni přípravu aktualizací").waitFor();
+    await fits("priprava-pruh");
+    await page.click("#openRelease");
+    assert.match(await page.getByRole("link", { name: "Vlož připravený soubor" }).getAttribute("href"), /^https:\/\/github\.com\/ukazka\/ops-hub\/new\/main\?/);
+    await fits("priprava-postup");
+    await page.click("#close");
+    await unprepared([found]);
+    await page.getByText("Je tu nová verze").waitFor();
+    await page.click("#openRelease");
+    await page.getByText("Nejdřív zapni přípravu aktualizací").waitFor();
+    assert.equal(await page.getByRole("link", { name: "Aktualizovat na GitHubu" }).count(), 0);
+    await page.click("#close");
+    await page.click("#refresh");
+    await page.locator("#release").waitFor({ state: "hidden" });
     await page.click("#openHistory");
     await page.getByRole("heading", { name: "Co je nového" }).waitFor();
     await page.click("#close");
     await page.click('[data-view="sites"]');
     await page.click("#editSites");
+    await page.getByRole("button", { name: "Pozastavit", exact: true }).click();
+    await page.locator("#siteList").getByText("obchod.invalid · pozastaveno", { exact: false }).waitFor();
+    await fits("pozastaveno");
+    await page.locator("#siteList").getByRole("button", { name: "Obnovit hlídání", exact: true }).click();
+    await page.getByRole("button", { name: "Pozastavit", exact: true }).waitFor();
     await page.getByRole("button", { name: "Odebrat", exact: true }).click();
     await fits("odebrat");
     await page.getByRole("button", { name: "Opravdu odebrat obchod.invalid" }).click();
@@ -207,24 +240,28 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     const cdp = await context.newCDPSession(page);
     await cdp.send("WebAuthn.enable");
-    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    const addDevice = () => cdp.send("WebAuthn.addVirtualAuthenticator", {
       options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
     });
+    const { authenticatorId } = await addDevice();
     await page.goto(base);
     if (width === 390) {
       await page.getByRole("button", { name: "Přihlásit přes passkey" }).waitFor();
       await page.screenshot({ path: join(output, "passkey-prihlaseni-390.png") });
       await page.click("#otherDevice");
+      await page.check("#replaceDevices");
     }
     await page.fill("#ownerCode", "spatny-klic");
     await page.click("#passkeySetup .primary");
-    await page.getByText("Klíč nesouhlasí.").waitFor();
+    await page.getByText("Kód není platný.").waitFor();
+    assert.equal(await page.inputValue("#ownerCode"), "");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await page.screenshot({ path: join(output, `passkey-nastaveni-${width}.png`), fullPage: true });
-    await page.fill("#ownerCode", write);
+    await page.fill("#ownerCode", width === 390 ? recovery : setup);
     await page.click("#passkeySetup .primary");
     await page.locator("#workspace").waitFor();
     await page.getByText("Režim správce", { exact: true }).waitFor();
+    assert.match(await page.textContent("#codeDone"), width === 390 ? /RECOVERY_CODE/ : /SETUP_CODE/);
     // Přihlášení přežije obnovení stránky a skript ho nepřečte.
     await page.reload();
     await page.locator("#addSite").waitFor();
@@ -235,11 +272,18 @@ try {
     await page.screenshot({ path: join(output, `passkey-zarizeni-${width}.png`) });
     await page.getByRole("button", { name: "Přidat passkey na tomhle zařízení" }).click();
     await page.getByText("Tohle zařízení už passkey k hubu má.").waitFor();
-    await page.getByRole("button", { name: "Odhlásit" }).click();
+    await page.getByRole("button", { name: "Odhlásit", exact: true }).click();
     await page.getByRole("button", { name: "Přihlásit přes passkey" }).click();
     await page.locator("#addSite").waitFor();
     if (width === 390) {
       await page.click("#access");
+      // Při obnově zaniklo původní zařízení. Přidáme druhé přes ověřenou relaci.
+      await page.locator("#devices li").first().waitFor();
+      assert.equal(await page.locator("#devices li").count(), 1);
+      await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
+      await addDevice();
+      await page.getByRole("button", { name: "Přidat passkey na tomhle zařízení" }).click();
+      await page.waitForFunction(() => document.querySelectorAll("#devices li").length === 2);
       await page.getByRole("button", { name: "Odebrat", exact: true }).click();
       await page.getByRole("button", { name: "Opravdu odebrat?" }).click();
       await page.waitForFunction(() => document.querySelectorAll("#devices li").length === 1);
@@ -248,7 +292,7 @@ try {
     if (width === 1440) {
       await page.route("**/v1/passkey", (r) => r.fulfill({ status: 500, json: { error: "chyba" } }), { times: 1 });
       await page.click("#access");
-      await page.getByRole("button", { name: "Odhlásit" }).click();
+      await page.getByRole("button", { name: "Odhlásit", exact: true }).click();
       await page.getByRole("button", { name: "Přihlásit přes passkey" }).waitFor();
       await page.fill("#token", read);
       await page.click("#login button");

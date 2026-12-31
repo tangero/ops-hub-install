@@ -156,6 +156,7 @@ it("odkaz na klíč žádá jen čtení a je stejný ve formuláři tlačítka",
   expect(rights).toHaveLength(8);
   expect(rights.every((r: { type: string }) => r.type === "read")).toBe(true);
   const { bindings } = JSON.parse(readFileSync("package.json", "utf8")).cloudflare;
-  expect(Object.keys(bindings)).toEqual(["CF_TOKEN"]);
+  expect(Object.keys(bindings)).toEqual(["CF_TOKEN", "SETUP_CODE"]);
+  expect(bindings.SETUP_CODE.description).toMatch(/jednorázov/i);
   expect(bindings.CF_TOKEN.description).toContain(`(${link})`);
 });

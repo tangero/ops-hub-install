@@ -1,4 +1,4 @@
-62e14ea50abdea29647e2ad69e216e51adf6b987 security-watch 33eac6242af1808b84bae65cc0c4e0c2b6b827d4
+a97623d89cbeb450950f2b589c55c6a6e33e5876 security-watch 050d6f453512f1f2c48d622fea0db0e2375c0723
 .github/workflows/ci.yml
 THIRD-PARTY.md
 LICENSE
@@ -59,15 +59,26 @@ migrations/0027_site_list.sql
 migrations/0028_hub_address.sql
 migrations/0029_passkeys.sql
 migrations/0030_releases.sql
+migrations/0031_cost_breakdown.sql
+migrations/0032_empty_billing_period.sql
+migrations/0033_required_checks.sql
+migrations/0034_passkey_enrollment.sql
+migrations/0035_retired_projects.sql
+migrations/0036_retention.sql
+migrations/0037_recovery.sql
 package-lock.json
 package.json
 public/_headers
 public/app.js
+public/costs.js
+public/feedback.css
+public/feedback.js
 public/hub.css
 public/index.html
 public/passkey.js
 public/questions.js
 public/releases.js
+public/schranka.js
 public/work.js
 scripts/aktualizace-kopie.mjs
 scripts/aktualizace.mjs
@@ -75,6 +86,7 @@ scripts/balicek.mjs
 scripts/instalace.mjs
 scripts/issue-token.mjs
 scripts/konfigurace.mjs
+scripts/obnova-pristupu.mjs
 scripts/overit-obnovu.mjs
 scripts/overit-rozhrani.mjs
 scripts/overit-weby.mjs
@@ -85,6 +97,7 @@ scripts/srovnat-roboty.mjs
 scripts/ukazka-klient.js
 scripts/ukazka-worker.ts
 scripts/ukazka.mjs
+scripts/vyradit-web.mjs
 scripts/wrangler.mjs
 src/accounts.ts
 src/advisories.ts
@@ -106,12 +119,18 @@ src/cf/inventory.ts
 src/cf/preferences.ts
 src/cf/snapshot.ts
 src/cf/usage.ts
+src/check-id.ts
+src/cost-view.ts
+src/costs.ts
 src/definition-scope.ts
 src/definitions.ts
 src/digest.ts
 src/domains.ts
+src/feedback.ts
 src/findings.ts
+src/focus.ts
 src/ga4.ts
+src/github-billing.ts
 src/google.ts
 src/gsc.ts
 src/guidance.ts
@@ -130,6 +149,7 @@ src/registry.ts
 src/release-format.ts
 src/releases.ts
 src/report.ts
+src/retention.ts
 src/review-counts.ts
 src/security.ts
 src/silence.ts
@@ -158,7 +178,9 @@ test/crawl-verification.test.ts
 test/d1-shim.ts
 test/digest.test.ts
 test/dlouhy-beh.test.ts
+test/dohled-stav.test.ts
 test/email-cloudflare.test.ts
+test/feedback.test.ts
 test/findings.test.ts
 test/ga4.test.ts
 test/health.test.ts
@@ -173,16 +195,21 @@ test/limity.test.ts
 test/matomo.test.ts
 test/mcp-gsc.test.ts
 test/measurement-scope.test.ts
+test/naklady.test.ts
 test/obdobi.test.ts
 test/odpoved.test.ts
+test/osm-poruch.test.ts
 test/passkey.test.ts
+test/pole-hlaseni.test.ts
 test/posudek-propojeni.test.ts
+test/povinna-mereni.test.ts
 test/predani.test.ts
 test/prehled-posouzeni.test.ts
 test/pristupy.test.ts
 test/propojeni.test.ts
 test/registrace.test.ts
 test/report.test.ts
+test/retention.test.ts
 test/runtime.ts
 test/security-digest.test.ts
 test/silence-registry.test.ts

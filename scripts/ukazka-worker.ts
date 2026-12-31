@@ -53,7 +53,7 @@ export default {
     }
     if (!url.pathname.startsWith("/v1/")) return req.method === "GET" ? env.ASSETS!.fetch(req) : denied();
     if (req.method === "POST" && !/^\/v1\/findings\/[1-9]\d{0,14}$/.test(url.pathname)) return denied();
-    if (!/^\/v1\/(?:overview|findings|changes|monitoring|alerts|projects)(?:\/|$)/.test(url.pathname)) return denied();
+    if (!/^\/v1\/(?:overview|findings|changes|monitoring|alerts|projects|costs)(?:\/|$)/.test(url.pathname)) return denied();
     const headers = new Headers(req.headers);
     headers.set("Authorization", "Bearer " + env.WRITE_TOKEN);
     return handleFetch(new Request(req, { headers }), env);

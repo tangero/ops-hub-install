@@ -63,8 +63,15 @@ export async function fetchRepoFile(
   path: string,
   token?: string,
   onHeaders?: (status: number, headers: Headers) => void,
+  ref?: string,
 ): Promise<string> {
-  const r = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+  const url = new URL(`https://api.github.com/repos/${repo}/contents/${path}`);
+  if (ref !== undefined) {
+    if (!/^[\w-][\w./-]{0,127}$/.test(ref) || ref.includes("..") || ref.includes("//") || ref.endsWith("/"))
+      throw new Error("Neplatná větev souhrnu hlídače");
+    url.searchParams.set("ref", ref);
+  }
+  const r = await fetch(url.href, {
     redirect: "manual",
     signal: AbortSignal.timeout(15000),
     headers: {

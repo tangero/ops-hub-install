@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Jen nové lokální D1 v dočasných složkách. Nastavení, klíče a aplikace vlastníka se nenačtou.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +46,8 @@ function database(dir) {
     );
   const query = (command) => JSON.parse(run("execute", "DB", "--json", "--command", command));
   return {
+    access: (...args) => spawnSync(process.execPath,[join(root,"scripts/obnova-pristupu.mjs"),...args],
+      {cwd:base, env, encoding:"utf8",stdio:["ignore","pipe","pipe"]}),
     migrate(names) {
       for (const f of names) copyFileSync(join(root, "migrations", f), join(base, "migrations", f));
       run("migrations", "apply", "DB", "--force");
@@ -124,9 +126,90 @@ try {
   assert.equal(ok.findings[0].phase, "verified");
   assert.equal(ok.check_events.length, 3);
   assert.equal(ok.finding_events.length, 3);
+  fallback.migrate(files.slice(0, files.indexOf("0031_cost_breakdown.sql")));
+  fallback.execute(`INSERT INTO costs VALUES('2026-12','GitHub Actions','demo','USD',2,3,'${at}','zkouška')`);
+  fallback.execute(
+    `INSERT INTO sources(project_id,source,interval_min,last_seen_at) VALUES('a','hub-vercel-billing',1440,'${at}')`,
+  );
   fallback.migrate(files);
-  assert.equal(fallback.snapshot().findings.length, 1);
+  const upgraded = fallback.snapshot();
+  assert.equal(upgraded.costs[0].amount, 2);
+  assert.equal(upgraded.costs[0].detail, null);
+  const vercel = upgraded.sources.find((s) => s.source === "hub-vercel-billing");
+  assert.equal(vercel.last_seen_at, at);
+  assert.equal(vercel.empty_billing_period, null);
+  assert.equal(upgraded.findings.length, 1);
   console.log("Obnovená historie pokračuje a původní verzi lze znovu migrovat.");
+  recovery(primary);
 } finally {
   rmSync(temp, { recursive: true });
+}
+
+// Vyhrazená zkouška vrací starší zálohu až po odebrání přístupu.
+// Do testované D1 se musí promítnout novější záznamy z oddělené evidence.
+function recovery(current) {
+  const d = "2026-12-30T07:00:00.000Z";
+  const list = (ids, paused=[]) => JSON.stringify({
+    weby:ids.map(id => ({id,name:id+".example.org"})),paused:paused.map(id => ({id,name:id+".example.org"})),
+  });
+  const sql = join(temp,"pred-odebranim.sql");
+  const file = join(temp,"evidence.json");
+  const names = ["a","b","c","d","e"], kept = ["a","d","e"];
+  current.execute(`INSERT INTO passkeys VALUES('puvodni','stary',-7,'hub.example.org','Zrušený','${at}',NULL),
+    ('ponechat','verejny',-7,'hub.example.org','Platný','${at}',NULL);
+    INSERT INTO sessions VALUES('otisk-relace','puvodni',4102444800000);
+    INSERT INTO passkey_used VALUES('vyzva',4102444800000);
+    INSERT INTO passkey_secret VALUES(1,'klic-vyzvy');
+    INSERT INTO passkey_codes VALUES('${"1".repeat(64)}','recovery','hub.example.org',4102444800000,NULL);
+    INSERT INTO top_items VALUES('a','query','2026-12-21',1,'testovaci-dotaz',3,5);
+    UPDATE findings SET note='odstranena-poznamka',revision=revision+1 WHERE id=1;
+    INSERT INTO metric_daily VALUES('a','traffic.visits','2000-01-01',9876);
+    UPDATE metric_daily SET day=date('now','-2 days') WHERE value=123;
+    INSERT INTO site_list VALUES(1,'${list(names)}',1,'${at}');
+    ${names.slice(1).map(id => `INSERT INTO projects(id,name,url,updated_at) VALUES('${id}','${id}.example.org','https://${id}.example.org/','${at}');
+    INSERT INTO push_tokens VALUES('${id}','${id.repeat(64)}','${at}',NULL);`).join("\n")}`);
+  current.dump(sql);
+  current.execute(`DELETE FROM sessions;
+    DELETE FROM passkeys WHERE id='puvodni';
+    UPDATE passkey_codes SET used_at=1798599000000;
+    INSERT INTO passkey_codes VALUES('${"2".repeat(64)}','setup','hub.example.org',4102444800000,1798599000000);
+    UPDATE site_list SET body='${list(kept,["b"])}',revision=2,updated_at='${d}';
+    UPDATE projects SET active=0,updated_at='${d}' WHERE id='b';
+    INSERT INTO retired_projects VALUES('c','${d}');
+    DELETE FROM push_tokens WHERE project_id='a';
+    UPDATE push_tokens SET token_sha256='${"f".repeat(64)}',rotated_at='${d}' WHERE project_id='d';
+    DELETE FROM top_items;
+    INSERT INTO forgotten_findings SELECT id,project_id,first_seen,revision,'${d}' FROM findings WHERE id=1;`);
+  const saved = current.access("ulozit",file);
+  assert.equal(saved.status,0,saved.stderr);
+  assert.equal(current.access("ulozit",file).status,1);
+  const text = readFileSync(file,"utf8");
+  for (const hidden of ["otisk-relace","klic-vyzvy","testovaci-dotaz","odstranena-poznamka","puvodni",
+    "verejny","example.org","a".repeat(64),"e".repeat(64),"f".repeat(64)])
+    assert.ok(!text.includes(hidden) && !saved.stdout.includes(hidden) && !saved.stderr.includes(hidden));
+  const tag = JSON.parse(text).checksum.slice(0,16);
+  const old = database("navrat-opravneni");
+  old.import(sql);
+  const invalid = join(temp,"zmenena-evidence.json");
+  writeFileSync(invalid,text.replace('"version":1','"version":2'),{mode:0o600});
+  assert.equal(old.access("nahled",invalid).status,1);
+  assert.equal(old.access("nahled",file).status,0);
+  assert.equal(old.access("uplatnit",file,"--potvrdit=ne").status,1);
+  assert.equal(old.snapshot().sessions.length,1);
+  const result = old.access("uplatnit",file,"--potvrdit="+tag);
+  assert.equal(result.status,0,result.stderr);
+  const after = old.snapshot();
+  for (const table of ["sessions","passkey_used","passkey_secret","top_items","recovery_request"])
+    assert.equal(after[table].length,0,table);
+  assert.equal(after.passkey_codes.length,2);
+  assert.ok(after.passkey_codes.every(c => c.used_at || c.expires_at===0));
+  assert.deepEqual(after.passkeys.map(p=>p.id),["ponechat"]);
+  assert.deepEqual(after.push_tokens.map(p=>p.project_id),["e"]);
+  assert.deepEqual(after.retired_projects.map(p=>p.project_id),["c"]);
+  assert.deepEqual(after.projects.filter(p=>p.active).map(p=>p.id).sort(),kept);
+  assert.deepEqual(JSON.parse(after.site_list[0].body),JSON.parse(list(kept,["b"])));
+  assert.ok(!JSON.stringify(after).includes("odstranena-poznamka"));
+  assert.equal(after.metric_daily.length,1);
+  assert.equal(after.metric_daily[0].value,123);
+  console.log("Po návratu D1 zůstává odebraný přístup neplatný, výmazy a pauza platí, správci zůstalo ověřené zařízení.");
 }

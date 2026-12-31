@@ -7,10 +7,14 @@
     <meta name="referrer" content="no-referrer" />
     <title>Ops hub · Provoz a bezpečnost</title>
     <link rel="stylesheet" href="/hub.css" />
+    <link rel="stylesheet" href="/feedback.css" />
     <script defer src="/app.js"></script>
+    <script defer src="/feedback.js"></script>
+    <script defer src="/schranka.js"></script>
     <script defer src="/questions.js"></script>
     <script defer src="/passkey.js"></script>
     <script defer src="/releases.js"></script>
+    <script defer src="/costs.js"></script>
     <script defer src="/work.js"></script>
   </head>
   <body>
@@ -35,6 +39,11 @@
         <span class="meta" role="status" id="meta">Načítám přehled…</span>
         <button id="refresh" type="button" title="Načíst aktuální stav">Obnovit</button>
         <button id="access" hidden>Správa přístupu</button>
+        <button id="reportBug" data-feedback="hub" type="button" aria-haspopup="dialog"
+          aria-label="Nahlásit chybu nebo navrhnout funkci"
+          title="Nahlásit chybu nebo navrhnout funkci"
+          ><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M9 9V7a3 3 0 0 1 6 0v2M7 13a5 5 0 0 1 10 0v2a5 5 0 0 1-10 0zM12 12v8M7 11 4 9M7 14H3M7.5 17 5 19.5M17 11l3-2M17 14h4M16.5 17l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button
+        >
       </div>
     </header>
     <main class="frame">
@@ -45,24 +54,34 @@
           <button type="button" class="primary" id="usePasskey">Přihlásit přes passkey</button>
           <button type="button" class="link" id="otherDevice">Na tomhle zařízení passkey nemám</button>
         </div>
-        <form id="passkeySetup">
-          <h2>Vytvoř si přihlášení</h2>
-          <p>
-            Vlož klíč, který jsi při instalaci zadal do pole <code>CF_TOKEN</code>. Hub si tak ověří, že ti patří. Pak už se
-            budeš přihlašovat jen otiskem prstu, obličejem nebo PINem.
+        <div id="passkeySetupPanel">
+          <h2 id="passkeyTitle">Vytvoř si přihlášení</h2>
+          <p id="setupGuide">
+            Zadej jednorázový kód z pole <code>SETUP_CODE</code>. Klíč pro čtení Cloudflare nech u Workeru.
+            Zařízení tě vyzve k vytvoření passkey a pak k potvrzení přihlášení.
           </p>
-          <label for="ownerCode">Klíč pro Cloudflare</label>
-          <input id="ownerCode" type="password" required autocomplete="off" maxlength="512" />
-          <button class="primary">Vytvořit passkey</button>
-          <details>
-            <summary>Klíč už nemám</summary>
+          <p id="recoveryGuide" hidden>
+            Máš ještě přístup k jiné passkey? Zvol přihlášení přes ni, případně použij telefon.
+            Po přihlášení přidáš zařízení ve Správě přístupu. Při ztrátě všech zařízení použij
+            <code>RECOVERY_CODE</code> a vytvoř novou passkey. Teprve po jejím ověření hub odebere
+            všechny dosavadní passkey a ukončí stará přihlášení.
+          </p>
+          <form id="passkeySetup">
+            <label id="codeLabel" for="ownerCode">Jednorázový instalační kód</label>
+            <input id="ownerCode" type="password" required autocomplete="off" maxlength="128" />
+            <label id="confirmRecovery" hidden><input type="checkbox" id="replaceDevices" />Chci nahradit všechny dosavadní passkey.</label>
+            <button class="primary">Vytvořit passkey</button>
+          </form>
+          <details id="codeGuide">
+            <summary>Jak nastavit nový jednorázový kód</summary>
             <p>
-              V Cloudflare otevři <strong>My Profile → API Tokens</strong>, u klíče Ops hub zvol <strong>Roll</strong> a nový
-              klíč zkopíruj. Pak otevři Worker hubu, <strong>Settings → Variables and Secrets</strong>, vlož ho do
-              <code>CF_TOKEN</code> a použij ho i tady.
+              Přihlas se do Cloudflare a u svého Workeru otevři <strong>Settings → Variables and Secrets</strong>.
+              Ve správci hesel vygeneruj 40 náhodných písmen a číslic a ulož je jako <strong>Secret</strong>
+              s názvem <code id="codeName">SETUP_CODE</code>. Potvrď nasazení, obnov tuto stránku a do 30 minut se přihlas.
+              Pak kód z nastavení Workeru odeber.
             </p>
           </details>
-        </form>
+        </div>
         <p id="passkeyResult" class="err" role="alert" hidden></p>
       </section>
       <form id="login">
@@ -71,11 +90,15 @@
         <button class="primary">Přihlásit</button>
       </form>
       <div id="workspace" hidden>
+        <p id="codeDone" role="status" hidden></p>
+        <div id="costStrip" role="group" aria-label="Měsíční náklady v USD, dosud a odhad do konce měsíce" hidden></div>
         <nav aria-label="Přehledy">
           <button data-view="sites" aria-current="page">Weby <span id="siteCount"></span></button>
           <button data-view="tasks">K řešení <span id="activeCount"></span></button>
           <button data-view="changes">Změny <span id="changeCount"></span></button>
           <button data-view="health">Měření <span id="gapCount"></span></button>
+          <button data-view="costs">Náklady</button>
+          <button type="button" id="mailbox" aria-haspopup="dialog" hidden>Podněty <span></span></button>
         </nav>
         <p id="loadError" role="alert" hidden></p>
         <div id="banner" hidden></div>
@@ -104,7 +127,7 @@
             <label for="newSite">Přidat web</label>
             <input id="newSite" placeholder="example.com" required maxlength="300" autocomplete="off" autocapitalize="none" spellcheck="false" />
             <button class="primary">Přidat</button>
-            <button type="button" id="editSites">Odebrat web</button>
+            <button type="button" id="editSites">Správa webů</button>
           </form>
           <p id="siteResult" role="status" hidden></p>
           <div id="matrix-wrap" tabindex="0" role="region" aria-label="Porovnání webů">
@@ -126,6 +149,13 @@
           </div>
           <p role="status" hidden id="readState"></p>
           <div id="activity"></div>
+        </section>
+        <section id="costs" class="view" hidden aria-labelledby="costTitle">
+          <div class="heading"><h2 id="costTitle">Náklady na služby</h2></div>
+          <p id="costStatus" role="status"></p>
+          <div id="costRows" hidden></div>
+          <p class="muted">Odhad vychází z dosavadního tempa v kalendářním měsíci. Výši faktury mohou změnit kredity,
+            paušály, daně i jiné zúčtovací období. Rozbal účet pro podrobnosti.</p>
         </section>
         <section id="health" class="view" hidden>
           <section id="alerts" aria-labelledby="alertsTitle" hidden>

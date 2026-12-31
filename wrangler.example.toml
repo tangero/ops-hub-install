@@ -28,6 +28,8 @@ crons = ["*/15 * * * *"]
 [vars]
 # Adresa hubu do e-mailů, doplní se při prvním nasazení.
 HUB_URL = ""
+# Ranní e-mail jen s počty a odkazem do hubu. Podrobnosti jsou výchozí.
+# DIGEST_COMPACT = "1"
 # Jen když používáš Matomo, například https://matomo.example.com
 MATOMO_URL = ""
 # Repozitář s hlídáním zranitelností, doplní npm run bezpecnost.
@@ -35,6 +37,9 @@ REGISTRY_REPO = ""
 
 # Zapni hodnotou "1" po nastavení GOOGLE_SA_JSON a gsc_property.
 GSC_ENABLED = ""
+# Nepovinné. Bez souhlasu zůstanou jen čísla. Každý typ zapni samostatně hodnotou "1".
+GSC_QUERIES = ""
+GSC_PAGES = ""
 # E-maily oddělené čárkou. Bez tohoto seznamu přes Access nikdo nezapisuje.
 ACCESS_WRITERS = ""
 # Jen pro nepovinné čtení definic z GitHubu.
@@ -46,5 +51,7 @@ GITHUB_OWNER = ""
 DOMAINS_ENABLED = ""
 GITHUB_BILLING_ACCOUNT = ""
 GITHUB_BUDGET_USD = ""
+CF_BILLING_ACCOUNT = ""
+VERCEL_BILLING_TEAM = ""
 RAILWAY_WORKSPACE = ""
 RAILWAY_BUDGET_USD = ""

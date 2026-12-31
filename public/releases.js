@@ -31,11 +31,11 @@ let release = null;
 function showRelease(next) {
   release = next;
   const first = release?.waiting[0];
-  $("#release").hidden = !first || !writable;
-  if (first) {
-    $("#releaseTitle").textContent = "Je tu nová verze";
-    $("#releaseName").textContent = first.nazev;
-  }
+  const setup = release?.prepared === false;
+  $("#release").hidden = !(first || setup) || !writable;
+  $("#releaseTitle").textContent = first ? "Je tu nová verze" : "Zapni přípravu aktualizací";
+  $("#releaseName").textContent = first ? first.nazev : "Bez ní ti hub novou verzi ohlásí, ale nebude co potvrdit. Stačí jednou.";
+  $("#openRelease").textContent = first ? "Co je nového" : "Jak na to";
   $("#version").hidden = !release;
   $("#checkRelease").hidden = !writable;
   if (release)
@@ -64,6 +64,30 @@ const todo = (list) => {
 };
 const outside = (href, label, cls = "") => el("a", { href, target: "_blank", rel: "noreferrer", class: cls }, label);
 
+/** Jednorázové zapnutí. Cloudflare soubory workflow do kopie zapsat nesmí, hub do ní nemá přístup vůbec. */
+function setupSteps() {
+  const base = "https://github.com/" + release.repo;
+  const file = base + "/new/main?filename=.github/workflows/aktualizace.yml&value=" + encodeURIComponent(WORKFLOW);
+  return el(
+    "ol",
+    {},
+    el(
+      "li",
+      {},
+      "V ",
+      outside(base + "/settings/actions", "nastavení Actions"),
+      " zapni dole Allow GitHub Actions to create and approve pull requests a ulož. Když volba nejde zapnout, zakazuje ji organizace. Povol ji v nastavení organizace, nebo tenhle krok přeskoč.",
+    ),
+    el("li", {}, outside(file, "Vlož připravený soubor"), " a potvrď Commit changes."),
+    el(
+      "li",
+      {},
+      "Do dvou minut skončí příprava v ",
+      outside(base + "/actions", "záložce Actions"),
+      ". Když máš poslední verzi, nic dalšího se nestane. Jinak najdeš změnu v Pull requests. Bez povolení z prvního kroku příprava skončí chybou a v ní je odkaz, kterým změnu založíš sám.",
+    ),
+  );
+}
 /** Kopie z tlačítka: potvrzení připravené změny na GitHubu, poprvé i zapnutí její přípravy. */
 function updateSteps() {
   if (release.install === "terminal")
@@ -73,8 +97,9 @@ function updateSteps() {
       el("h3", {}, "Jak aktualizovat"),
       el("p", {}, "Otevři na GitHubu svůj repozitář s hubem a v záložce Pull requests potvrď „Nová verze ops-hubu“. Když tam není, postupuj podle souboru NAVOD.md, části Nová verze po instalaci tlačítkem."),
     ];
+  if (release.prepared === false)
+    return [el("h3", {}, "Nejdřív zapni přípravu aktualizací"), el("p", {}, "Udělá se to jednou, pak se nové verze připravují samy."), setupSteps()];
   const base = "https://github.com/" + release.repo;
-  const file = base + "/new/main?filename=.github/workflows/aktualizace.yml&value=" + encodeURIComponent(WORKFLOW);
   return [
     outside(base + "/pulls", "Aktualizovat na GitHubu", "updateLink"),
     el("p", {}, "Otevři „Nová verze ops-hubu“ a zvol Merge pull request. Cloudflare ji do pár minut nasadí. Weby, klíče i historie zůstanou."),
@@ -90,17 +115,18 @@ function updateSteps() {
         " a zvol Run workflow.",
       ),
       el("p", {}, "Poprvé je potřeba ji zapnout, pak už běží sama:"),
-      el(
-        "ol",
-        {},
-        el("li", {}, "V ", outside(base + "/settings/actions", "nastavení Actions"), " zapni dole Allow GitHub Actions to create and approve pull requests a ulož."),
-        el("li", {}, outside(file, "Vlož připravený soubor"), " a potvrď Commit changes."),
-        el("li", {}, "Do dvou minut se změna objeví. Průběh vidíš v ", outside(base + "/actions", "záložce Actions"), "."),
-      ),
+      setupSteps(),
     ),
   ];
 }
-$("#openRelease").onclick = () =>
+$("#openRelease").onclick = () => {
+  if (!release.waiting.length)
+    return showPanel(
+      "Příprava aktualizací",
+      el("p", {}, "Hub sám sebe nemění. Novou verzi ti připraví GitHub v tvém repozitáři a ty ji jen potvrdíš. Tuhle přípravu je potřeba jednou zapnout."),
+      setupSteps(),
+      el("p", {}, "Upozornění zmizí samo, až Cloudflare hub po vložení souboru znovu nasadí, obvykle do pěti minut."),
+    );
   showPanel(
     "Nová verze",
     el(
@@ -114,6 +140,7 @@ $("#openRelease").onclick = () =>
     todo(release.waiting),
     ...updateSteps(),
   );
+};
 $("#openHistory").onclick = () => {
   if (release.waiting.length && writable) $("#openRelease").click();
   else showPanel("Co je nového", ...release.history.map((r) => releaseNotes(r)));

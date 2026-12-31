@@ -41,7 +41,7 @@ beforeEach(() => {
   );
   mkdirSync(local());
   mkdirSync(path("scripts"));
-  for (const f of ["issue-token.mjs", "konfigurace.mjs"]) copyFileSync(resolve("scripts", f), path("scripts", f));
+  for (const f of ["issue-token.mjs", "konfigurace.mjs", "vyradit-web.mjs"]) copyFileSync(resolve("scripts", f), path("scripts", f));
   const bin = path("node_modules", "wrangler", "bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(
@@ -108,4 +108,22 @@ it("nenásleduje odkaz místo místního adresáře a nezveřejní výstup neús
   symlinkSync(path("mimo"), local(), process.platform === "win32" ? "junction" : "dir");
   expect(run("web").code).toBe(1);
   expect(readdirSync(path("mimo"))).toEqual([]);
+});
+
+it("trvale vyřadí jen pozastavený web a pouze po výslovném potvrzení stejného ID", () => {
+  const remove = (...args:string[]) => spawnSync(process.execPath,[path("scripts","vyradit-web.mjs"),"web",...args],
+    {cwd:dir,env:{PATH:process.env.PATH,HOME:dir,NODE_NO_WARNINGS:"1"},encoding:"utf8"});
+  expect(run("web").code).toBe(0);
+  expect(remove("--potvrdit=web").status).toBe(1);
+  db.exec("UPDATE projects SET active=0 WHERE id='web'");
+  expect(remove("--potvrdit=jiny").status).toBe(1);
+  expect(remove().stdout).toContain("Náhled");
+  expect(read()).toHaveLength(1);
+  expect(remove("--potvrdit=web").status).toBe(0);
+  expect(read()).toHaveLength(0);
+  expect(remove("--potvrdit=web").status).toBe(1);
+  expect(() => db.exec("UPDATE projects SET active=1 WHERE id='web'")).toThrow("vyřazené ID");
+  expect(db.prepare("SELECT action FROM admin_events ORDER BY id").all()).toEqual([
+    {action:"push_issue"}, {action:"push_revoke"}, {action:"retire"},
+  ]);
 });

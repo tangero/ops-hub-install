@@ -135,7 +135,7 @@ it("cizí zdroj nesmí potvrdit zotavení a spor vrátí zpět i ostatní polož
   expect((await submit({ checks: [{ id: job, state: "ok" }] }, 3)).status).toBe(202);
   expect(await state()).toEqual([{ check_id: job, state: "ok" }]);
 });
-it.each(["výměna", "vyřazení"])("změna po načtení hlavičky, před zápisem, %s", async (mode) => {
+it.each(["výměna", "pauza", "vyřazení"])("změna po načtení hlavičky, před zápisem, %s", async (mode) => {
   const batch = db.batch.bind(db);
   let ran = false;
   db.batch = async (statements) => {
@@ -146,26 +146,28 @@ it.each(["výměna", "vyřazení"])("změna po načtení hlavičky, před zápis
           .prepare("UPDATE push_tokens SET token_sha256=?")
           .bind(await sha256Hex("n".repeat(43)))
           .run();
-      else await db.prepare("UPDATE projects SET active=0").run();
+      else if (mode === "pauza") await db.prepare("UPDATE projects SET active=0").run();
+      else await db.prepare("INSERT INTO retired_projects(project_id,retired_at) VALUES('site',?)").bind(stamp(2)).run();
     }
     return batch(statements);
   };
   const result = await submit({ checks: [{ id: job, state: "ok" }], metrics: [metrics()] }, 2);
   expect(ran).toBe(true);
-  expect(result.status).toBe(mode === "výměna" ? 401 : 404);
+  expect(result.status).toBe(mode === "pauza" ? 404 : 401);
   expect(await state()).toEqual([]);
   expect(await db.prepare("SELECT count(*) n FROM metric_daily").first()).toEqual({ n: 0 });
   expect(await db.prepare("SELECT count(*) n FROM sources").first()).toEqual({ n: 0 });
 });
 
 it("vlastní jména webu jsou platná i vedle kontrol hubu a denních metrik", async () => {
-  const ids = ["ai-kvalita", "web.build", "security-headers", "domain-check", "billing.stripe", "traffic.feed"];
+  const ids = ["ai-kvalita", "web.build", "security-headers", "domain-check", "billing.stripe", "traffic.feed",
+    "zaloha.hotova", "billing.vercel", "billing.cloudflare"];
   const checks = ids.map((id) => ({ id, state: "ok" }));
   expect((await submit({ checks, metrics: [metrics(7)] }, 1)).status).toBe(202);
   expect((await state()).map((c) => c.check_id)).toEqual([...ids].sort());
   expect(await db.prepare("SELECT value FROM metric_daily").first()).toEqual({ value: 7 });
   for (const id of ["web.uptime", "web.health", "security.alerts", "security.triage", "traffic.visits",
-    "gsc.search", "ai.roboti", "ambersight.summary", "billing.actions", "billing.railway", "domain.expires",
+    "gsc.search", "ai.roboti", "ambersight.summary", "billing.actions", "billing.railway", "hub.billing.cloudflare", "hub.billing.vercel", "domain.expires",
     "cf.cost", "cf.crons:test", "guard.policy", "hub.expiry:ai", "hub:test", "finding:12", "zaloha:silent"]) {
     expect(valid({ checks: [{ id, state: "ok" }] }), id).toBe(false);
   }

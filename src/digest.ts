@@ -16,6 +16,7 @@ export const DIGEST_HOUR = 8;
 const TIME_ZONE = "Europe/Prague";
 const DAY_MS = 24 * 3600_000;
 const MAX_ROWS = 30;
+const WEEKLY = new Set(["roboti.provoz"]);
 
 /** Jednou za pražský den od DIGEST_HOUR; neúspěšné odeslání se zopakuje v dalším běhu cronu. */
 export async function digestDue(env: Env, now: Date): Promise<boolean> {
@@ -80,7 +81,7 @@ export function netChanges(events: EventLine[]): EventLine[] {
   return [...by.values()].filter((e) => e.from_state && e.from_state !== e.to_state);
 }
 
-export function buildDigest(d: DigestData, now: Date, hubUrl?: string): { subject: string; html: string } {
+export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact = false): { subject: string; html: string } {
   const out: string[] = [];
   const section = (title: string, rows: string[]) => {
     if (!rows.length) return;
@@ -105,8 +106,13 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string): { subjec
       });
   const findings = d.findings ?? [];
   // Stejná knihovna znamená jeden úkol. Stav každého webu a hlášení se dál řeší zvlášť.
+  const from = d.since ? Date.parse(d.since) : now.getTime() - DAY_MS;
+  const weekday = new Intl.DateTimeFormat("en", { weekday: "short", timeZone: TIME_ZONE }).format(now);
+  // Dlouhodobý stav, se kterým se nedá nic udělat hned: ohlásit při vzniku a pak jednou týdně.
+  const quiet = (f: FindingRow) =>
+    WEEKLY.has(f.check_id) && f.severity === "warn" && !f.gap_since && weekday !== "Mon" && Date.parse(f.opened_at) <= from;
   const byGroup = grouped(
-    findings.filter((f) => !f.revisit_at),
+    findings.filter((f) => !f.revisit_at && !quiet(f)),
     "task",
   );
   const home = mailHome(hubUrl);
@@ -151,10 +157,19 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string): { subjec
           if (!sites.has(x.project_id) || x.gap_since)
             sites.set(x.project_id, esc(x.name) + (x.gap_since ? " (chybí ověření)" : ""));
         const who = [...sites.values()].join(", ");
-        const detail =
-          items.length === 1 && f.kind === "check" ? mailDetail(f.source, f.check_id, evidence.message) : "";
-        const what = detail ? " · " + esc(detail) : "";
-        return `<b>${link(home && home + "#nalezy/" + f.id, title)}</b> · ${who}${what}<br>${esc(advice())}`;
+        const detail = (x: FindingRow, i: number) =>
+          x.kind === "check" ? mailDetail(x.source, x.check_id, proofs[i].message) : "";
+        const single = items.length === 1 ? detail(f, 0) : "";
+        // Společný úkol může mít u každého webu jiný důvod i termín. Bez nich by nešlo poznat, co spěchá.
+        const each =
+          items.length === 1
+            ? []
+            : items.flatMap((x, i) => {
+                const text = detail(x, i);
+                return text ? [`<br>${esc(x.name)}${x.gap_since ? " (chybí ověření)" : ""}: ${esc(text)}`] : [];
+              });
+        const what = single ? " · " + esc(single) : "";
+        return `<b>${link(home && home + "#nalezy/" + f.id, title)}</b>${each.length === items.length ? "" : ` · ${who}${what}`}${each.join("")}<br>${esc(advice())}`;
       });
   const fail = d.findings ? rows("fail") : lines("fail"),
     warn = d.findings ? rows("warn") : lines("warn");
@@ -213,8 +228,21 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string): { subjec
       `${review.map((p) => `${esc(p.name)} ${p.to_review}`).join(", ")}. Postup je v hubu u bezpečnosti.`,
     ]);
 
-  const since = d.since ? Date.parse(d.since) : now.getTime() - DAY_MS;
-  const cards = (d.security?.zero_wire ?? []).filter((c) => Date.parse(c.first_seen) > since);
+  const deferred = findings.filter((f) => f.revisit_at);
+  const steady = findings.filter((f) => !f.revisit_at && quiet(f));
+  section("Teď není co dělat", [
+    ...(deferred.length
+      ? [
+          `Odloženo: ${deferred.length}, nejbližší kontrola ${czDay(localTime(new Date(deferred.map((f) => f.revisit_at!).sort()[0]), TIME_ZONE).day)}`,
+        ]
+      : []),
+    ...grouped(steady).map(
+      (items) =>
+        `${esc(guidance(items[0].check_id).title)} beze změny: ${items.map((f) => esc(f.name)).join(", ")}. Znovu v pondělí.`,
+    ),
+  ]);
+
+  const cards = (d.security?.zero_wire ?? []).filter((c) => Date.parse(c.first_seen) > from);
   const relevant = cards.filter((c) => c.verdict !== "netýká se");
   section("Nové zranitelnosti ve světě (Zero Wire)", [
     ...relevant.map(
@@ -272,9 +300,25 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string): { subjec
     deployed.length && "čeká na ověření",
     watch.length && "ke sledování",
     transient.size && "proběhl výpadek",
-    findings.some((f) => f.revisit_at) && "odložené nálezy",
   ].filter(Boolean);
   const verdict = parts.length ? parts.join(", ") : "kontroly bez hlášených problémů";
+  if (compact) {
+    // Samostatná podoba jen z počtů. Nikdy nezkracujeme plný text, který obsahuje názvy webů.
+    const counts = [
+      ["Hlídané weby", websites.length], ["K řešení", fail.length], ["Varování", warn.length],
+      ["Chybějící údaje a potíže s měřením", hub.length + d.checks.filter(c => c.state === "unknown").length],
+      ["Úkoly k posouzení", toReview.length], ["Weby čekající na rozpis hlášení", review.length],
+      ["Opravy k dokončení", prepared.length], ["Čeká na ověření", deployed.length],
+      ["Ke sledování", watch.length], ["Odloženo", deferred.length], ["Nové karty Zero Wire k prověření", relevant.length],
+      ["Změny stavů", netChanges(d.events).length], ["Mezitím skončené výpadky", transient.size],
+    ] as const;
+    const rows = counts.filter(([, count], i) => i===0 || count>0)
+      .map(([text,count]) => `<li>${text} · <b>${count}</b></li>`).join("");
+    return {
+      subject: `ops-hub ${czDay(localTime(now, TIME_ZONE).day)} · ${verdict}`,
+      html: `<p><b>${esc(verdict)}</b></p><ul>${rows}</ul>` + (home ? `<p>${link(home,"Otevřít ops-hub")}</p>` : ""),
+    };
+  }
   return {
     subject: `ops-hub ${czDay(localTime(now, TIME_ZONE).day)}: ${verdict}`,
     html:
@@ -331,6 +375,7 @@ async function prepareDigest(env: Env, now: Date, state: Progress) {
     },
     now,
     env.HUB_URL,
+    env.DIGEST_COMPACT === "1",
   );
   return {
     subject,
@@ -358,7 +403,10 @@ export async function sendDigest(env: Env, now: Date): Promise<string | null> {
     .run();
   if (!lock.meta.changes) return null;
   try {
-    const audience = await sha256Hex(JSON.stringify([env.ALERT_EMAIL_FROM, env.ALERT_EMAIL_TO]));
+    // Zvolením kratší varianty vyřadíme i případnou neodeslanou podrobnou kopii.
+    const audience = await sha256Hex(JSON.stringify([
+      env.ALERT_EMAIL_FROM, env.ALERT_EMAIL_TO, ...(env.DIGEST_COMPACT === "1" ? ["compact"] : []),
+    ]));
     // Předchozí pokus mohl uvolnit zámek mezi úvodním čtením a jeho získáním.
     const current = await db
       .prepare("SELECT pending FROM digest_state WHERE lease=?")

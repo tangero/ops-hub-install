@@ -101,7 +101,7 @@ describe("hub bez GitHubu a security-watch", () => {
     expect(left).toEqual(["hub-web:silent", "web.uptime"]);
   });
   it("odebraný web se přestane připomínat a po vrácení se ohlásí znovu", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (u: string) => new Response("", { status: u.includes("b.cz") ? 500 : 200 })));
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => new Response("ok", { status: u.includes("b.cz") ? 500 : 200 })));
     const both = "weby:\n  - name: a.cz\n  - name: b.cz\n", open = async () =>
       (await env.DB.prepare("SELECT project_id FROM alerts WHERE closed_at IS NULL").all<{ project_id: string }>()).results.map((r) => r.project_id);
     await handleScheduled(env, T0, both);

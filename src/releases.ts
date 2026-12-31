@@ -40,8 +40,8 @@ export async function refreshRelease(env: Env, now: Date, current = VERSION): Pr
 
 export async function checkRelease(env: Env, now: Date, current = VERSION): Promise<string> {
   const list = await refreshRelease(env, now, current);
-  // Nedostupný GitHub není mezera v hlídání webů, zkusí se to zítra.
-  if (!list) return "Popis nové verze se nepodařilo načíst, další pokus zítra";
+  // Nedostupný GitHub není mezera v hlídání webů, zkusí se to za hodinu.
+  if (!list) return "Popis nové verze se nepodařilo načíst, další pokus za hodinu";
   if (!list.length) return "poslední verze " + current;
   let failed = 0;
   for (const channel of channels(env)) {
@@ -66,12 +66,15 @@ export async function releaseState(env: Env, button: boolean, current = VERSION)
   const row = await env.DB.prepare("SELECT body,checked_at FROM release_list WHERE id=1").first<{ body: string; checked_at: string }>();
   const waiting = row ? (JSON.parse(row.body) as Release[]).filter((r) => newer(r.verze, current)) : [];
   const repo = env.COPY_REPO ?? "";
+  const copy = button && /^[\w-]{1,39}\/[\w.-]{1,100}$/.test(repo) ? repo : null;
   return {
     current,
     checked_at: row?.checked_at ?? null,
     waiting,
     history: OWN,
     install: button ? "button" : "terminal",
-    repo: /^[\w-]{1,39}\/[\w.-]{1,100}$/.test(repo) ? repo : null,
+    repo: copy,
+    // Hub do repozitáře nevidí, stav zjistí nasazení. Bez údaje na nic neupozorňuje.
+    prepared: copy && /^[01]$/.test(env.COPY_UPDATES ?? "") ? env.COPY_UPDATES === "1" : null,
   };
 }

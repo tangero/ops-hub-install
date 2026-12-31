@@ -1,4 +1,7 @@
+import { firstSearchWeek, searchKinds, type SearchKind } from "./gsc";
 import { reviewIndex, reviewQuery } from "./review-counts";
+import { accountId } from "./accounts";
+import { priceModel } from "./cost-view";
 import { definitionScope } from "./definition-scope";
 import { bearer, timingSafeEqual } from "./auth";
 import { json, readJson } from "./http";
@@ -62,13 +65,30 @@ function valid(schema: Record<string, unknown>, args: Record<string, unknown>) {
     })
   );
 }
-async function answer(env: Env, name: string, args: Record<string, unknown>) {
+// Seznam nástrojů i jejich volání musí mít totožný rozsah. Chybný výběr nerozšiřujeme.
+function permissions(env: Env) {
+  const raw = env.MCP_PROJECTS?.trim() ?? "*";
+  const ids = raw.split(",").map(s => s.trim());
+  const selection = new Set(ids.every(id => new RegExp(project.pattern).test(id)) ? ids : []);
+  const allows = (id: string) => raw === "*" || selection.has(id);
+  const scopes = new Set((env.MCP_SCOPES ?? "").split(",").map(s => s.trim()));
+  const kinds = searchKinds(env);
+  const visible = tools
+    .filter(t => t.name === "list_projects" || t.name === "project_status" ||
+      (scopes.has(t.name) && (t.name !== "top_search" || kinds.length)))
+    .map(t => t.name !== "top_search" ? t : tool(t.name, t.description, {
+      ...t.inputSchema.properties, kind: { type: "string", enum: kinds },
+    }));
+  return { allows, visible };
+}
+
+async function answer(env: Env, name: string, args: Record<string, unknown>, allows: (id: string) => boolean) {
   const db = env.DB;
   if (name === "list_projects") {
     const [checks, decisions] = await db.batch([
       db.prepare(
         `SELECT p.id,p.level,p.url,c.state FROM projects p LEFT JOIN enabled_checks c
-      ON c.project_id=p.id WHERE p.active=1 ORDER BY p.level DESC,p.id`,
+      ON c.project_id=p.id WHERE p.active=1 AND p.scope='web' ORDER BY p.level DESC,p.id`,
       ),
       reviewQuery(db),
     ]);
@@ -76,6 +96,7 @@ async function answer(env: Env, name: string, args: Record<string, unknown>) {
     const rows = checks.results as { id: string; level: number; url: string | null; state: CheckState | null }[];
     const entries = new Map<string, { id: string; level: number; url: string | null; state: CheckState }>();
     for (const r of rows) {
+      if (!allows(r.id)) continue;
       const existing = entries.get(r.id);
       if (existing) existing.state = worst([existing.state, r.state ?? "unknown"]);
       else
@@ -88,18 +109,34 @@ async function answer(env: Env, name: string, args: Record<string, unknown>) {
     }
     return [...entries.values()].map((item) => ({ ...item, ...review.get(item.id) }));
   }
-  if (name === "costs")
+  if (name === "costs") {
+    const selected = env.CF_BILLING_TOKEN?.trim() && env.CF_BILLING_ACCOUNT?.trim()
+      ? await accountId("cloudflare-billing", env.CF_BILLING_ACCOUNT.trim().toLowerCase()) : null;
+    const rates = priceModel(env);
+    const model = rates ? await accountId("cloudflare", rates) : null;
+    // Pro každý účet a měnu jeden řádek. Platný výpis má přednost, po odpojení zase živý model.
     return (
       await db
         .prepare(
-          `SELECT service,project_id,currency,amount,projected,measured_at,basis FROM costs
-      WHERE period=? ORDER BY service,project_id`,
+          `SELECT service,project_id,currency,amount,projected,measured_at,basis FROM (
+             SELECT c.service,c.project_id,c.currency,c.amount,c.projected,c.measured_at,
+             CASE WHEN instr(c.basis,'Jen část výpisu')>0 THEN 'Jen část výpisu.' END AS basis,row_number() OVER (
+               PARTITION BY c.service,c.currency,replace(c.project_id,'account:cloudflare-billing:','account:cloudflare:')
+               ORDER BY CASE WHEN c.project_id=? AND p.active=1 THEN 0
+                             WHEN c.project_id=? AND p.active=1 THEN 1
+                             WHEN c.project_id LIKE 'account:cloudflare-billing:%' THEN 2 ELSE 3 END
+             ) AS choice
+             FROM costs c JOIN projects p ON p.id=c.project_id AND p.active=1 WHERE c.period=?
+               AND (c.project_id NOT LIKE 'account:cloudflare:%' OR c.project_id=?)
+           ) WHERE choice=1 ORDER BY service,project_id`,
         )
-        .bind(args.period)
+        .bind(selected,model,args.period,model)
         .all()
-    ).results;
+    ).results.filter(r => allows(String(r.project_id)));
+  }
   const id = args.project;
-  const project = await db.prepare("SELECT repo FROM projects WHERE active=1 AND id=?").bind(id).first();
+  if (!allows(String(id))) throw new Error();
+  const project = await db.prepare("SELECT repo FROM projects WHERE active=1 AND scope='web' AND id=?").bind(id).first();
   if (!project) throw new Error();
   if (name === "project_status") {
     const [checks, alerts, findings, decisions] = await db.batch([
@@ -128,20 +165,20 @@ async function answer(env: Env, name: string, args: Record<string, unknown>) {
       await db
         .prepare(
           `SELECT week,rank,item,clicks,impressions FROM top_items WHERE project_id=? AND kind=?
-      AND week IN (SELECT DISTINCT week FROM top_items WHERE project_id=? AND kind=? ORDER BY week DESC LIMIT ?)
+      AND week IN (SELECT DISTINCT week FROM top_items WHERE project_id=? AND kind=? AND week>=? ORDER BY week DESC LIMIT ?)
       ORDER BY week DESC,rank`,
         )
-        .bind(id, args.kind, id, args.kind, args.weeks)
+        .bind(id, args.kind, id, args.kind, firstSearchWeek(args.kind as SearchKind, new Date()), args.weeks)
         .all()
     ).results;
   }
   if (name === "metric_trend") return metricTrend(db, String(id), String(args.metric), Number(args.days));
-  const { owner, allows } = definitionScope(env);
-  if (!allows(project.repo) || !env.GITHUB_DEFINITIONS_TOKEN)
+  const { owner, allows: allowsRepo } = definitionScope(env);
+  if (!allowsRepo(project.repo) || !env.GITHUB_DEFINITIONS_TOKEN)
     return { complete: false, reason: "Čtení definic je vypnuté." };
   const row = await db
     .prepare(
-      `SELECT d.* FROM definitions d JOIN projects p ON d.project_id=p.id AND p.repo=d.repo WHERE p.id=? AND d.owner=?`,
+      `SELECT d.stack,d.monitors,d.checked_at,d.stack_at,d.monitors_at,d.complete FROM definitions d JOIN projects p ON d.project_id=p.id AND p.repo=d.repo WHERE p.id=? AND d.owner=?`,
     )
     .bind(id, owner)
     .first<{
@@ -172,6 +209,7 @@ export async function mcp(req: Request, env: Env) {
     secret.length < 32 ||
     secret === env.READ_TOKEN ||
     secret === env.WRITE_TOKEN ||
+    [env.CF_TOKEN,env.SETUP_CODE,env.RECOVERY_CODE].some(v => v?.trim() === secret) ||
     !token ||
     !timingSafeEqual(secret, token)
   )
@@ -233,14 +271,15 @@ export async function mcp(req: Request, env: Env) {
     });
   if (q.method === "server/discover") return ok({ supportedVersions: versions, instructions, capabilities });
   if (q.method === "ping") return ok({});
-  if (q.method === "tools/list") return ok({ tools });
+  const { allows, visible } = permissions(env);
+  if (q.method === "tools/list") return ok({ tools: visible });
   if (q.method !== "tools/call") return error(-32601, "Neznámá metoda.", modern ? 404 : 200);
-  const selected = tools.find((t) => t.name === params.name),
+  const selected = visible.find((t) => t.name === params.name),
     args = params.arguments ?? {};
   if (!selected || !object(args) || !valid(selected.inputSchema.properties, args))
     return error(-32602, "Neplatný nástroj nebo jeho parametry.", 200);
   try {
-    const result = await answer(env, selected.name, args);
+    const result = await answer(env, selected.name, args, allows);
     return ok({
       content: [{ type: "text", text: JSON.stringify({ untrusted: true, notice: instructions, data: result }) }],
     });

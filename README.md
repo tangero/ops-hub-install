@@ -2,7 +2,9 @@
 
 Hlídá tvoje weby a řekne ti, co se pokazilo a čemu se věnovat. Na jedné stránce vidíš, jestli weby běží, a podle toho, co zapneš, i návštěvnost, AI roboty a zranitelnosti v knihovnách.
 
-Hub běží na tvém účtu Cloudflare. Autorům nic neposílá.
+Hub běží na tvém účtu Cloudflare. Provozní údaje autorovi automaticky neposílá.
+
+Chybu nebo nápad můžeš [nahlásit přímo z hubu](NAVOD.md#podněty-a-návrhy). [Veřejný seznam](https://ops-hub.vibecoding.cz/podnety) obsahuje jen schválená shrnutí. Kontakt zůstane soukromý.
 
 ## Nainstaluj tlačítkem
 
@@ -10,9 +12,9 @@ Hub běží na tvém účtu Cloudflare. Autorům nic neposílá.
 
 Potřebuješ účet [Cloudflare](https://dash.cloudflare.com/sign-up) a [GitHub](https://github.com/signup). Terminál ne.
 
-1. [Vytvoř klíč pro Cloudflare](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub). Oprávnění jsou předvyplněná a jen pro čtení. Zvol *Continue to summary*, pak *Create Token* a hodnotu si ulož, použiješ ji dvakrát.
-2. Zvol tlačítko nahoře a propoj Cloudflare s GitHubem. Do `CF_TOKEN` vlož klíč. Ostatní pole nech být.
-3. Cloudflare založí databázi a hub nasadí. Otevři jeho adresu, stejným klíčem potvrď, že ti patří, a vytvoř si passkey. Příště se přihlásíš otiskem prstu, obličejem nebo PINem. Na kartě **Weby** přidej první web.
+1. [Vytvoř klíč pro Cloudflare](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub). Oprávnění jsou předvyplněná a jen pro čtení. Zvol *Continue to summary*, pak *Create Token* a klíč si ulož do správce hesel. Vygeneruj si v něm také samostatný kód ze 40 náhodných písmen a číslic.
+2. Zvol tlačítko nahoře a propoj Cloudflare s GitHubem. Do `CF_TOKEN` vlož klíč pro čtení a do `SETUP_CODE` jednorázový kód.
+3. Cloudflare založí databázi a hub nasadí. Do 30 minut otevři adresu svého hubu, zadej jen jednorázový kód a potvrď vytvoření i použití passkey. Pak z nastavení Workeru odeber `SETUP_CODE`. [Jak na to, i když kód vypršel nebo jsi ztratil zařízení](NAVOD.md#přihlášení-po-instalaci-tlačítkem). Na kartě **Weby** přidej první web.
 4. Na kartě **Měření** zapni upozornění a pošli zkušební zprávu.
 5. [Zapni nabízení nových verzí](NAVOD.md#nová-verze-po-instalaci-tlačítkem), zabere to pár minut.
 
@@ -78,7 +80,7 @@ Platí pro instalaci z terminálu. Po instalaci tlačítkem spravuješ weby na s
 
 | Chci | Příkaz |
 |---|---|
-| Přidat nebo odebrat web | uprav `weby.yml` a spusť `npm run vydat` |
+| Přidat, pozastavit nebo vyřadit web | [Správa webů a trvalé vyřazení](NAVOD.md#změna-webů) |
 | Zjistit, proč něco neměří | `npm run kontrola -- --nacist` |
 | Nainstalovat novou verzi | `npm run aktualizace` |
 | Vyměnit uniklý klíč | `npm run vydat -- --obnovit-klic=WRITE_TOKEN` |

@@ -4,10 +4,14 @@ import { applyReport } from "./report";
 import { readJson } from "./http";
 import { sha256Hex } from "./auth";
 
+export async function accountId(provider: string, key: string) {
+  return "account:" + provider + ":" + (await sha256Hex(key)).slice(0, 20);
+}
+
 /** Účet nesmí změnou výběru převzít příběh předchozího účtu. */
 export async function account(db: D1Database, provider: string, label: string, key: string, now: Date) {
   const prefix = `account:${provider}:`,
-    id = prefix + (await sha256Hex(key)).slice(0, 20);
+    id = await accountId(provider, key);
   await db.batch([
     db
       .prepare("UPDATE projects SET active=0 WHERE scope='account' AND id LIKE ? AND id<>? AND active=1")
@@ -29,6 +33,8 @@ export async function disableAccounts(e: Env) {
     e.AMBERSIGHT_URL && e.AMBERSIGHT_TOKEN && "ambersight",
     e.CF_USAGE_TOKEN && "cloudflare",
     e.GITHUB_BILLING_TOKEN && "github-billing",
+    e.CF_BILLING_TOKEN && "cloudflare-billing",
+    e.VERCEL_BILLING_TOKEN && "vercel-billing",
     e.RAILWAY_VIEW_TOKEN && "railway-usage",
   ].filter(Boolean);
   await e.DB.prepare(

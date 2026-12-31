@@ -125,10 +125,18 @@ export function permissions(args, sites, owner = "", cf, options = {}) {
   }
   if (args.includes("--pages")) lines.push("V souhrnu ověř Cloudflare Pages Read.");
   if (args.includes("--bots")) lines.push("V souhrnu ověř Bot Management Read.");
+  if (args.includes("--naklady-cf")) lines.push(
+    "CF_BILLING_TOKEN · samostatný klíč jen pro vybraný účet s Billing Read. Přístup k cenám je omezený.",
+    "https://dash.cloudflare.com/profile/api-tokens",
+  );
+  if (args.includes("--naklady-vercel")) lines.push(
+    "VERCEL_BILLING_TOKEN · přístup integrace pouze pro čtení Billing u jednoho týmu.",
+    "https://vercel.com/docs/integrations/create-integration/vercel-api-integrations",
+  );
   if (args.includes("--actions")) {
     const org = options.billingType ? options.billingType === "org" : args.includes("--organizace");
     lines.push(
-      "Samostatný klíč k vyúčtování GitHub Actions · GITHUB_BILLING_TOKEN",
+      "Samostatný klíč k vyúčtování GitHubu · GITHUB_BILLING_TOKEN",
       githubLink(options.billingOwner || owner, org ? "org-billing" : "user-billing"),
     );
   }
@@ -225,7 +233,7 @@ export function addressStates(output) {
 
 /** Záměna --mistni nebo překlep v názvu klíče nesmějí změnit cíl příkazu. */
 export function checkFlags(mode, args, env = {}) {
-  const links = [...Object.keys(switches), "actions", "organizace", "definice", "ucet", "railway"];
+  const links = [...Object.keys(switches), "actions", "organizace", "definice", "ucet", "railway", "naklady-cf", "naklady-vercel"];
   const deploy = [...links, "mcp", "obnovit-klic"];
   const modes = new Map([
     ["instalace", [...deploy, "weby", "mistni", "nazev", "obnovit", "nasadit", "domeny"]],

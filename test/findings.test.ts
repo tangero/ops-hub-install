@@ -531,8 +531,33 @@ it("ranní souhrn spojuje hlášení knihovny stejně jako přehled a nepřená�
   const partial = buildDigest(deferred, at(2), url);
   expect(partial.html).toContain(second.ghsa);
   expect(partial.html.replace(/<[^>]*>/g, "")).not.toContain("b.example.org");
-  expect(partial.subject).toContain("odložené nálezy");
+  // Odložené věci e-mail nepřipomíná jednotlivě ani v předmětu, zůstane jediný řádek.
+  expect(partial.subject).not.toContain("odlož");
+  expect(partial.html).toContain("Odloženo: 2, nejbližší kontrola 1. 12.");
   expect(buildDigest(data, at(2), "https://heslo@hub.example.org/?p=1").html).not.toContain("heslo");
+});
+
+it("ranní souhrn u společného úkolu řekne důvod pro každý web, text od webů dál zamlčí", async () => {
+  await scan(repo([example]), 0, repo([example]));
+  const base = (await activeFindings(db)).slice(0, 2);
+  const domain = (source: string) =>
+    base.map((f, i) => ({
+      ...f,
+      kind: "check" as const,
+      source,
+      check_id: "domain.expires",
+      group_key: "domain.expires",
+      severity: i ? ("warn" as const) : ("fail" as const),
+      evidence: JSON.stringify({ message: `Konec <b>${i ? "14" : "9"}</b>. 1. 2027.` }),
+    }));
+  const html = async (source: string) =>
+    buildDigest({ overview: await overview(db, at(1)), checks: [], events: [], findings: domain(source) }, at(2), url).html;
+  const own = await html("hub-domains");
+  expect(own).toContain(`<br>${base[0].name}: Konec &lt;b&gt;9&lt;/b&gt;. 1. 2027.<br>${base[1].name}: Konec &lt;b&gt;14&lt;/b&gt;. 1. 2027.<br>`);
+  expect(own).not.toContain(`</b> · ${base[0].name}, ${base[1].name}`);
+  const foreign = await html("web");
+  expect(foreign).toContain(`</b> · ${base[0].name}, ${base[1].name}`);
+  expect(foreign).not.toContain("2027");
 });
 
 it("ranní souhrn odliší nasazenou opravu a přípravu od čerstvého posouzení", async () => {
@@ -547,6 +572,146 @@ it("ranní souhrn odliší nasazenou opravu a přípravu od čerstvého posouzen
   expect(mixed.html).toContain("Opravy k dokončení");
   findings[1].phase = "review";
   expect(buildDigest(data, at(2)).subject).toContain("čeká na posouzení");
+});
+
+it("trvalý stav robotů e-mail ohlásí při vzniku a pak jen v pondělí, zhoršení hned", async () => {
+  await scan(repo([example]));
+  const [f] = await activeFindings(db);
+  const mail = async (now: string, extra = {}) =>
+    buildDigest(
+      {
+        overview: await overview(db, at(1)),
+        checks: [],
+        events: [],
+        since: new Date(Date.parse(now) - 86400_000).toISOString(),
+        findings: [{ ...f, kind: "check", source: "hlidac", check_id: "roboti.provoz", group_key: "r", severity: "warn", opened_at: iso(0), ...extra }],
+      },
+      new Date(now),
+      url,
+    );
+  const wednesday = "2026-12-09T07:00:00Z", monday = "2026-12-14T07:00:00Z";
+  expect((await mail("2026-12-02T07:00:00Z")).subject).toContain("1 varování");
+  const calm = await mail(wednesday);
+  expect(calm.subject).not.toContain("varování");
+  expect(calm.html).toContain("beze změny: a.example.org. Znovu v pondělí.");
+  expect((await mail(monday)).subject).toContain("1 varování");
+  expect((await mail(wednesday, { severity: "fail" })).subject).toContain("1 problém");
+  expect((await mail(wednesday, { check_id: "web.uptime" })).subject).toContain("1 varování");
+});
+
+describe("Rozhodnutí předaná hlídačem", () => {
+  const gone = (dismissed: unknown[], n: number) => scan(repo([], { dismissed }, n), n);
+  const judged = (number: number, reason = "not_used") => ({ number, reason, comment: "Kód nevoláme." });
+  it("posouzené a uzavřené na GitHubu se nevrací jako chybějící ověření ani jako oprava", async () => {
+    await scan(repo());
+    await db.prepare("UPDATE alerts SET last_notified_at=?").bind(iso(1)).run();
+    await gone([judged(3), judged(7)], 10);
+    expect(await one(db, 1)).toMatchObject({ closed_at: iso(10), event: "dismissed", impact: "unaffected", rationale: "Kód nevoláme.", gap_since: null });
+    expect(await activeFindings(db)).toEqual([]);
+    expect(await pendingNotifications(db, at(11))).toEqual([]);
+    expect(await db.prepare("SELECT state FROM checks_current WHERE project_id='a' AND check_id='security.alerts'").first()).toEqual({ state: "ok" });
+    await scan(repo([example], {}, 20), 20);
+    expect(await one(db, 1)).toMatchObject({ closed_at: null, event: "returned", impact: "unknown", rationale: null });
+  });
+  it("uzavírá i nález, který už v mezerách je", async () => {
+    await scan(repo());
+    await gone([], 10);
+    expect(await one(db, 1)).toMatchObject({ closed_at: null, gap_since: iso(10) });
+    await gone([judged(3, "tolerable_risk"), judged(7)], 20);
+    expect(await one(db, 1)).toMatchObject({ closed_at: iso(20), gap_since: null, impact: "affected" });
+  });
+  it.each([
+    ["jen část výskytů", [judged(3)]],
+    ["není čas", [judged(3, "no_bandwidth"), judged(7)]],
+    ["pracuje se na tom", [judged(3, "fix_started"), judged(7, "fix_started")]],
+    ["bez důvodu", [judged(3, ""), judged(7, "")]],
+    ["nesmysl", ["x", { number: "3" }, null]],
+  ])("neuzavře: %s", async (_, dismissed) => {
+    await scan(repo());
+    await gone(dismissed, 10);
+    expect(await one(db, 1)).toMatchObject({ closed_at: null, gap_since: iso(10) });
+  });
+
+  const wait = { reason: "Čekáme na cheerio.", until: "2026-12-20", ready: false };
+  const run = (extra: object, n: number) => scan(repo([{ ...example, ...extra }], {}, n), n);
+  it("čekání na opravu nález odloží jednou, změna podkladů ho probudí a stejný zápis neuspí", async () => {
+    await run({}, 0);
+    await run({ waiting: wait }, 10);
+    expect(await one(db, 1)).toMatchObject({ phase: "deferred", revisit_at: "2026-12-20T00:00:00.000Z", note: wait.reason });
+    expect(await pendingNotifications(db, at(11))).toEqual([]);
+    const { revision: steady } = (await one(db, 1))!;
+    await run({ waiting: wait }, 20);
+    expect(await one(db, 1)).toMatchObject({ phase: "deferred", revision: steady });
+    await run({ waiting: wait, numbers: [3, 7, 9] }, 30);
+    expect(await one(db, 1)).toMatchObject({ phase: "review", revisit_at: null });
+    await run({ waiting: wait, numbers: [3, 7, 9] }, 40);
+    expect(await one(db, 1)).toMatchObject({ phase: "review" });
+    await run({ waiting: { ...wait, until: "2026-12-28" }, numbers: [3, 7, 9] }, 50);
+    expect(await one(db, 1)).toMatchObject({ phase: "deferred", revisit_at: "2026-12-28T00:00:00.000Z" });
+  });
+  it.each([
+    ["oprava vyšla", { waiting: { ...wait, ready: true } }],
+    ["položka smazaná", {}],
+  ])("vrátí odložený nález: %s", async (_, extra) => {
+    await run({}, 0);
+    await run({ waiting: wait }, 10);
+    await run(extra, 20);
+    expect(await one(db, 1)).toMatchObject({ phase: "review", revisit_at: null, event: "reassess" });
+  });
+  it("nový výskyt spolu s čekáním zůstane vidět, i když se čekání dál opakuje", async () => {
+    await run({}, 0);
+    await run({ waiting: wait, numbers: [3, 7, 9] }, 10);
+    await run({ waiting: wait, numbers: [3, 7, 9] }, 20);
+    expect(await one(db, 1)).toMatchObject({ phase: "review", revisit_at: null });
+  });
+  it("vrácený nález zůstane vidět i se starým čekáním", async () => {
+    await run({}, 0);
+    await gone([judged(3), judged(7)], 10);
+    await run({ waiting: wait }, 20);
+    expect(await one(db, 1)).toMatchObject({ event: "returned", phase: "returned", revisit_at: null });
+  });
+  it("čekání známé už při vzniku se použije příště, posudek z hubu ale nepřepíše", async () => {
+    await run({ waiting: wait }, 0);
+    expect(await one(db, 1)).toMatchObject({ phase: "new", revisit_at: null });
+    await db.prepare("UPDATE findings SET impact='affected',citation='src/a.ts:1',phase='review',revision=revision+1").run();
+    await run({ waiting: wait }, 10);
+    await run({ waiting: wait }, 20);
+    expect(await one(db, 1)).toMatchObject({ impact: "affected", citation: "src/a.ts:1", revisit_at: null });
+    await run({ waiting: { ...wait, until: "2026-12-28" } }, 30);
+    expect(await one(db, 1)).toMatchObject({ phase: "deferred", revisit_at: "2026-12-28T00:00:00.000Z" });
+  });
+  it("čekání známé už při vzniku nález bez posudku příště odloží", async () => {
+    await run({ waiting: wait }, 0);
+    await run({ waiting: wait }, 10);
+    expect(await one(db, 1)).toMatchObject({ phase: "deferred" });
+  });
+  it("opravený výskyt vedle posouzeného čeká na doklad o nasazení", async () => {
+    const sha = "b".repeat(40);
+    const mixed = (n: number) => scan(repo([], { dismissed: [judged(3)], fixed: [7], revision: sha }, n), n);
+    await scan(repo());
+    await mixed(10);
+    expect(await one(db, 1)).toMatchObject({ closed_at: null, gap_since: iso(10) });
+    await db.prepare("UPDATE findings SET phase='deployed',deployed_sha=?,deployed_at=?").bind(sha, iso(11)).run();
+    await mixed(20);
+    expect(await one(db, 1)).toMatchObject({ closed_at: iso(20), event: "dismissed" });
+  });
+  it("smíšené důvody zachovají přijaté riziko i oba komentáře", async () => {
+    for (const [i, order] of [[3, 7], [7, 3]].entries()) {
+      await scan(repo([example], {}, i * 20), i * 20);
+      await gone([judged(order[0]), { ...judged(order[1], "tolerable_risk"), comment: "Riziko neseme." }], 10 + i * 20);
+      const row = await one(db, 1);
+      expect(row).toMatchObject({ impact: "affected", citation: null });
+      expect(row!.rationale).toContain("Kód nevoláme.");
+      expect(row!.rationale).toContain("Riziko neseme.");
+    }
+  });
+  it("prošlé nebo neúplné čekání nález neskryje", async () => {
+    await run({}, 0);
+    for (const [i, bad] of [{ ...wait, until: "2026-11-30" }, { ...wait, until: "2028-01-01" }, { ...wait, reason: "" }, { ...wait, ready: undefined }, "x"].entries()) {
+      await run({ waiting: bad }, 10 + i * 10);
+      expect(await one(db, 1)).toMatchObject({ revisit_at: null });
+    }
+  });
 });
 
 describe("Změna revize webu a změna priority hlášení", () => {

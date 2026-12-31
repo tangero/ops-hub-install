@@ -15,10 +15,10 @@ const key = "m".repeat(40);
 const site = "weby:\n - {name: demo.example.org, repo: demo, id: demo, gsc_property: 'sc-domain:example.org'}";
 beforeEach(async () => {
   db = makeDb();
-  env = { DB: db, MCP_TOKEN: key, READ_TOKEN: "r".repeat(40), WRITE_TOKEN: "w".repeat(40) };
+  env = { DB: db, GOOGLE_SA_JSON: "{}", GSC_ENABLED:"1", GSC_QUERIES:"1", GSC_PAGES:"1", MCP_TOKEN: key, MCP_SCOPES: "metric_trend,top_search,costs,project_definitions", READ_TOKEN: "r".repeat(40), WRITE_TOKEN: "w".repeat(40) };
   await syncRegistry(db, parseSites(site), now);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 const send = (method: string, params: unknown = {}, headers: Record<string, string> = {}, token = key) =>
   handleFetch(
     new Request("https://hub.example.org/v1/mcp", {
@@ -72,6 +72,52 @@ it("čtecí MCP má oddělené oprávnění a pouze souhrny", async () => {
   }
   expect(await db.prepare("SELECT count(*) n FROM finding_events").first()).toEqual({ n: 0 });
 });
+it("v základu nabízí jen stav webů, omezuje výběr i při přímém volání a odděluje účty", async () => {
+  delete env.MCP_SCOPES;
+  await db.prepare("INSERT INTO projects(id,name,updated_at,scope) VALUES('jiny','Další',?,'web'),('ucet','Účet',?,'account')")
+    .bind(now.toISOString(), now.toISOString()).run();
+  const names = async () => ((await (await send("tools/list")).json()) as any).result.tools.map((t: any) => t.name);
+  expect(await names()).toEqual(["list_projects", "project_status"]);
+  const invoke = async (name:string, args:object) => (await (await send("tools/call",{name,arguments:args})).json()) as any;
+  for (const [name,args] of Object.entries({
+    costs:{period:"2026-12"},top_search:{project:"demo",kind:"query",weeks:1},
+    metric_trend:{project:"demo",metric:"traffic",days:1},project_definitions:{project:"demo"},
+  })) expect((await invoke(name,args)).error.code).toBe(-32602);
+  expect(await call("list_projects")).toHaveLength(2);
+  env.MCP_PROJECTS = "demo";
+  expect(await call("list_projects")).toMatchObject([{id:"demo"}]);
+  expect((await invoke("project_status",{project:"jiny"})).result.isError).toBe(true);
+  expect((await invoke("project_status",{project:"ucet"})).result.isError).toBe(true);
+  env.MCP_SCOPES = "costs";
+  await db.prepare(`INSERT INTO costs(period,service,project_id,currency,amount,measured_at,basis)
+    SELECT '2026-12','Demo',id,'USD',7,updated_at,'soukromý popis' FROM projects`).run();
+  const costs = () => call("costs", {period:"2026-12"});
+  expect(await costs()).toMatchObject([{project_id:"demo"}]);
+  expect((await costs())[0].basis).toBeNull();
+  for (env.MCP_PROJECTS of ["", "demo,,jiny", "*,demo", "demo,???"]) {
+    expect(await call("list_projects")).toEqual([]);
+    expect(await costs()).toEqual([]);
+  }
+  env.MCP_PROJECTS = "demo,ucet";
+  await db.prepare("UPDATE projects SET active=0 WHERE id='demo'").run();
+  expect(await costs()).toMatchObject([{project_id:"ucet"}]);
+  expect((await invoke("project_status",{project:"demo"})).result.isError).toBe(true);
+});
+
+it("detail ani seznam upozornění nevydá pozastavený web a interní pole se nepřenášejí", async () => {
+  const read = (path: string) => handleFetch(new Request("https://hub.example.org/v1/" + path,
+    {headers:{authorization:"Bearer "+env.READ_TOKEN}}),env);
+  await db.prepare("INSERT INTO alerts(project_id,check_id,opened_at,message) VALUES('demo','provoz',?,'zkouška')").bind(now.toISOString()).run();
+  await db.prepare("ALTER TABLE projects ADD COLUMN dalsi_neverejne TEXT").run();
+  const view = await (await read("projects/demo")).json() as any;
+  expect(view.project.id).toBe("demo");
+  for (const key of ["gsc_property","ga4_property","health_url","dalsi_neverejne"]) expect(view.project).not.toHaveProperty(key);
+  expect(await (await read("alerts")).json()).toHaveLength(1);
+  await db.prepare("UPDATE projects SET active=0 WHERE id='demo'").run();
+  expect((await read("projects/demo")).status).toBe(404);
+  for (const path of ["alerts","alerts?open=1"]) expect(await (await read(path)).json()).toEqual([]);
+});
+
 it("podporuje discovery a odmítá rozdílné metody v hlavičce a těle", async () => {
   const v = "2026-07-28",
     params = {
@@ -131,7 +177,11 @@ it("uzavřené dny, změna, top 50 po týdnech a bezpečné texty", async () => 
       rows: [row(body.dimensions[0] === "page" ? "https://demo.example.org/zpravy?key=private" : "<cizí dotaz>")],
     });
   });
-  await runGsc(db, sa, now);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+  await runGsc(db, sa, new Date(+now-60000));
+  expect(top).toBe(0);
+  await runGsc(db, sa, now, ["query","page"]);
   expect(await db.prepare("SELECT state,value FROM checks_current").first()).toMatchObject({
     state: "warn",
     value: 70,
@@ -140,7 +190,30 @@ it("uzavřené dny, změna, top 50 po týdnech a bezpečné texty", async () => 
   const items = (kind: string) => call("top_search", { kind, weeks: 1, project: "demo" });
   expect((await items("query"))[0].item).toBe("<cizí dotaz>");
   expect((await items("page"))[0].item).toBe("https://demo.example.org/zpravy");
-  await runGsc(db, sa, now);
+  expect(await db.prepare("SELECT details FROM checks_current WHERE source='hub-gsc'").first()).toEqual({ details: null });
+  const detail = async (token: string) => (await handleFetch(new Request("https://hub.example.org/v1/projects/demo", {
+    headers: { authorization: "Bearer " + token },
+  }), env)).text();
+  expect(await detail(env.WRITE_TOKEN!)).toContain("<cizí dotaz>");
+  expect(await detail(env.READ_TOKEN!)).not.toContain("<cizí dotaz>");
+  const request = async (kind: string) => (await (await send("tools/call", {
+    name:"top_search", arguments:{ kind, weeks:1,project:"demo" },
+  })).json()) as any;
+  delete env.GSC_QUERIES;
+  expect(await detail(env.WRITE_TOKEN!)).not.toContain("<cizí dotaz>");
+  expect((await request("query")).error.code).toBe(-32602);
+  expect(await items("page")).toHaveLength(1);
+  delete env.GSC_PAGES;
+  expect((await request("page")).error.code).toBe(-32602);
+  expect(await (await send("tools/list")).text()).not.toContain("top_search");
+  env.GSC_QUERIES = "1";
+  env.GSC_PAGES = "1";
+  vi.setSystemTime(new Date(+now+29*86_400_000));
+  expect(await items("query")).toEqual([]);
+  expect(await items("page")).toHaveLength(1);
+  expect(await detail(env.WRITE_TOKEN!)).not.toContain("<cizí dotaz>");
+  vi.setSystemTime(now);
+  await runGsc(db, sa, now, ["query","page"]);
   expect(top).toBe(2);
   partial = true;
   await runGsc(db, sa, new Date(now.getTime() + 60000));
@@ -156,7 +229,7 @@ it("uzavřené dny, změna, top 50 po týdnech a bezpečné texty", async () => 
     }
     return Response.json({ rows: [row("starý údaj")] });
   });
-  await runGsc(db, sa, new Date(now.getTime() + 120000));
+  await runGsc(db, sa, new Date(now.getTime() + 120000), ["query","page"]);
   for (const table of ["metric_daily", "sources", "top_items", "checks_current"])
     expect(await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first()).toEqual({ n: 0 });
 });

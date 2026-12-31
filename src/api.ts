@@ -1,3 +1,4 @@
+import { GSC_SOURCE, searchDetails, type SearchKind } from "./gsc";
 import { guidance } from "./guidance";
 import { AI_AREA, summarizeAi } from "./ai";
 import { BOT_DAYS, summarizeBots } from "./bots";
@@ -117,13 +118,16 @@ export async function overview(db: D1Database, now = new Date()) {
 
 const withoutDays = (s: ReturnType<typeof summarizeAi>) => s && { ...s, purposes: s.purposes.map(({ days: _, ...p }) => p) };
 
-export async function projectDetail(db: D1Database, id: string, now = new Date(), definitionKey:string|null = null) {
-  const project = await db.prepare("SELECT * FROM projects WHERE id = ?").bind(id).first();
-  if (!project) return null;
+export async function projectDetail(db: D1Database, id: string, now = new Date(), definitionKey:string|null = null, kinds: SearchKind[] = []) {
+  const row = await db.prepare(
+    "SELECT id,scope,name,repo,level,tier,url,admin_url,ga4_property,matomo_site_id FROM projects WHERE id=? AND active=1",
+  ).bind(id).first<ProjectRow>();
+  if (!row) return null;
+  const { ga4_property, matomo_site_id, ...project } = row;
   const [checks, sources, alerts, events, bots, traffic, ai, described, decisions] = await db.batch([
-    db.prepare("SELECT * FROM enabled_checks WHERE project_id = ? ORDER BY area, check_id").bind(id),
+    db.prepare("SELECT project_id,check_id,source,area,state,value,unit,message,link,defined,observed_at,changed_at,details FROM enabled_checks WHERE project_id = ? ORDER BY area, check_id").bind(id),
     db.prepare("SELECT source, interval_min, last_seen_at, last_sample_at, last_error, missing FROM sources WHERE project_id = ? ORDER BY source").bind(id),
-    db.prepare("SELECT * FROM enabled_alerts WHERE project_id = ? AND closed_at IS NULL ORDER BY opened_at").bind(id),
+    db.prepare("SELECT id,project_id,check_id,opened_at,closed_at,muted_until,message FROM enabled_alerts WHERE project_id = ? AND closed_at IS NULL ORDER BY opened_at").bind(id),
     db.prepare("SELECT check_id, from_state, to_state, at, message FROM check_events WHERE project_id = ? ORDER BY at DESC LIMIT 50").bind(id),
     db.prepare("SELECT metric, day, value FROM metric_daily WHERE project_id = ? AND metric >= 'bots.' AND metric < 'bots/' AND day >= ?")
       .bind(id, addDays(now.toISOString().slice(0, 10), 1 - BOT_DAYS)),
@@ -137,15 +141,18 @@ export async function projectDetail(db: D1Database, id: string, now = new Date()
       .bind(id,new Date(+now-48*3600_000).toISOString(),definitionKey,definitionKey),
     reviewQuery(db,id),
   ]);
+  const search = kinds.length && (checks.results as unknown as CheckRow[]).some(c => c.source === GSC_SOURCE)
+    ? await searchDetails(db, id, kinds, now) : [];
   const metrics = traffic.results as unknown as MetricRow[];
-  const provider = project.ga4_property ? "hub-ga4" : project.matomo_site_id ? "hub-matomo" : null;
+  const provider = ga4_property ? "hub-ga4" : matomo_site_id ? "hub-matomo" : null;
   const partial = (sources.results as {source:string;last_error:string|null;missing:string|null}[]).some(s=>s.source===provider && (s.last_error||s.missing));
   const visits = metrics.filter((m) => m.metric === VISITS).map(({ day, value }) => ({ day, value })).slice(-30);
   return {
     project,
     ...(reviewIndex(decisions).get(id) ?? {to_review:0, open_advisories:0}),
     checks: (checks.results as unknown as CheckRow[]).map((c) => ({
-      ...c, defined:described.results.length && !c.source.startsWith("hub-") && c.source!=="hub" ? c.defined : null, guidance:guidance(c.check_id), area: c.area ?? "jiné", details: c.details ? (JSON.parse(c.details) as CheckDetail[]) : [],
+      ...c, defined:described.results.length && !c.source.startsWith("hub-") && c.source!=="hub" ? c.defined : null, guidance:guidance(c.check_id), area: c.area ?? "jiné",
+      details: c.source === GSC_SOURCE ? search : c.details ? (JSON.parse(c.details) as CheckDetail[]) : [],
     })),
     sources: sources.results,
     open_alerts: alerts.results,
@@ -157,8 +164,10 @@ export async function projectDetail(db: D1Database, id: string, now = new Date()
 }
 
 export async function listAlerts(db: D1Database, openOnly: boolean) {
-  const sql = openOnly
-    ? "SELECT * FROM enabled_alerts WHERE closed_at IS NULL ORDER BY opened_at DESC"
-    : "SELECT * FROM enabled_alerts ORDER BY opened_at DESC LIMIT 200";
+  const select = `SELECT a.id,a.project_id,a.check_id,a.opened_at,a.closed_at,a.muted_until,a.message
+    FROM enabled_alerts a JOIN projects p ON p.id=a.project_id AND p.active=1`;
+  const sql = select + (openOnly
+    ? " WHERE a.closed_at IS NULL ORDER BY a.opened_at DESC"
+    : " ORDER BY a.opened_at DESC LIMIT 200");
   return (await db.prepare(sql).all()).results;
 }

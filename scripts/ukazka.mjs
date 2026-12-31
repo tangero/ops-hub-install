@@ -38,16 +38,21 @@ const css = `
 }`;
 function assets() {
   const index = read("public/index.html")
+    .replace('data-feedback="hub"', 'data-feedback="demo"')
     .replace("<title>Ops hub", "<title>Místní ukázka · Ops hub")
     .replace("</head>", '<script defer src="/ukazka.js"></script></head>')
     .replace('<div id="workspace" hidden>', '<div id="workspace" hidden>' + intro);
   const files = new Map([
     ["/", ["text/html", index]],
+    ["/feedback.css", ["text/css", read("public/feedback.css")]],
+    ["/feedback.js", ["text/javascript", read("public/feedback.js")]],
+    ["/schranka.js", ["text/javascript", read("public/schranka.js")]],
     ["/hub.css", ["text/css", read("public/hub.css") + css]],
     ["/app.js", ["text/javascript", read("public/app.js")]],
     ["/questions.js", ["text/javascript", read("public/questions.js")]],
     ["/passkey.js", ["text/javascript", read("public/passkey.js")]],
     ["/releases.js", ["text/javascript", read("public/releases.js")]],
+    ["/costs.js", ["text/javascript", read("public/costs.js")]],
     ["/work.js", ["text/javascript", read("public/work.js")]],
     ["/ukazka.js", ["text/javascript", read("scripts/ukazka-klient.js")]],
   ]);

@@ -1,3 +1,4 @@
+import { REFUSED } from "./domains";
 import type { CheckState } from "./types";
 
 interface SourceRow {
@@ -8,6 +9,7 @@ interface SourceRow {
   last_sample_at: string | null;
   registered_at: string | null;
   failures: number;
+  last_error: string | null;
   silent_state: CheckState | null;
 }
 
@@ -20,7 +22,7 @@ export async function checkSilence(db: D1Database, now: Date): Promise<number> {
   const nowIso = now.toISOString();
   const { results } = await db
     .prepare(
-      `SELECT s.project_id, s.source, s.interval_min, s.last_seen_at, s.last_sample_at, s.registered_at, s.failures, c.state AS silent_state
+      `SELECT s.project_id, s.source, s.interval_min, s.last_seen_at, s.last_sample_at, s.registered_at, s.failures, s.last_error, c.state AS silent_state
        FROM sources s
        JOIN projects p ON p.id = s.project_id AND p.active = 1
        LEFT JOIN checks_current c ON c.project_id = s.project_id AND c.check_id = s.source || ':silent' WHERE s.source NOT IN (SELECT source FROM paused_sources)`,
@@ -32,12 +34,17 @@ export async function checkSilence(db: D1Database, now: Date): Promise<number> {
     let message: string;
     const last = s.last_sample_at ?? s.last_seen_at ?? s.registered_at;
     const ageMs = last ? now.getTime() - Date.parse(last) : null;
-    if (ageMs !== null && ageMs > 2 * s.interval_min * 60_000) {
+    // Domény čekají ve frontě registru i několik hodin, denní rezerva stačí. Datum konce se mění po dnech.
+    const domains = s.source === "hub-domains";
+    const limit = Math.max(2 * s.interval_min, domains ? 1440 : 0);
+    // Omezení počtu dotazů obvykle brzy pomine. Po pěti odmítnutích (asi tři dny) už je to skutečná mezera.
+    const tolerated = domains && s.last_error?.startsWith(REFUSED) ? 5 : 2;
+    if (ageMs !== null && ageMs > limit * 60_000) {
       state = "fail";
       message = s.last_seen_at
-        ? `ticho ${Math.round(ageMs / 60_000)} min, očekáváno nejvýš ${2 * s.interval_min} min`
+        ? `ticho ${Math.round(ageMs / 60_000)} min, očekáváno nejvýš ${limit} min`
         : "zdroj zatím nic neposlal";
-    } else if (s.failures >= 2) {
+    } else if (s.failures >= tolerated) {
       state = "fail";
       message = `Zdroj opakovaně nedodal výsledek (${s.failures} pokusů). Zkontroluj přístup v přehledu měření.`;
     } else if (s.failures > 0) {
@@ -87,6 +94,30 @@ export async function checkSilence(db: D1Database, now: Date): Promise<number> {
         ),
     );
   }
-  if (!updates.length) return 0;
-  return (await db.batch(updates)).filter((r) => r.meta.changes > 0).length;
+  // Lhůta i nový vzorek se posoudí v téže transakci jako zápis. Při tichu
+  // celého zdroje stačí jeho stávající upozornění. Jednotlivé dřívější mezery
+  // však ukončí až jejich vlastní čerstvé výsledky.
+  const due = "strftime('%Y-%m-%dT%H:%M:%fZ',max(r.since,r.measured),'+'||(2*r.interval_min)||' minutes')<?";
+  updates.push(
+    db.prepare(`UPDATE checks_current SET state='unknown',message='Chybí měření',value=NULL,unit=NULL,
+        details=NULL,link=NULL,changed_at=?,written_at=?
+      WHERE state='ok' AND written_at<=? AND (project_id,check_id) IN
+        (SELECT project_id,check_id FROM required_samples r WHERE r.state='ok' AND ${due})`)
+      .bind(nowIso, nowIso, nowIso, nowIso),
+    db.prepare(`INSERT INTO checks_current(project_id,check_id,source,area,state,message,observed_at,changed_at,written_at)
+      SELECT r.project_id,'hub:missing:'||r.check_id,r.source,'ticho','fail','Chybí měření '||r.check_id,?,?,?
+      FROM required_samples r WHERE ${due}
+        AND strftime('%Y-%m-%dT%H:%M:%fZ',r.source_at,'+'||(2*r.source_interval)||' minutes')>=?
+        AND NOT EXISTS(SELECT 1 FROM checks_current c WHERE c.project_id=r.project_id AND c.check_id='hub:missing:'||r.check_id)`)
+      .bind(nowIso, nowIso, nowIso, nowIso, nowIso),
+    db.prepare(`UPDATE checks_current SET state='ok',message='Měření obnoveno',observed_at=?,changed_at=?,written_at=?
+      WHERE state='fail' AND written_at<=? AND (project_id,check_id) IN
+        (SELECT project_id,'hub:missing:'||check_id FROM required_samples r
+         WHERE r.state IN ('ok','warn','fail') AND r.measured>=r.since
+           AND strftime('%Y-%m-%dT%H:%M:%fZ',r.measured,'+'||(2*r.interval_min)||' minutes')>=?)`)
+      .bind(nowIso, nowIso, nowIso, nowIso, nowIso),
+    db.prepare("DELETE FROM checks_current WHERE state='ok' AND (project_id,check_id) IN (SELECT project_id,'hub:missing:'||check_id FROM required_checks)"),
+  );
+  const applied = await db.batch(updates);
+  return applied.slice(0, -1).reduce((count, result) => count + result.meta.changes, 0);
 }

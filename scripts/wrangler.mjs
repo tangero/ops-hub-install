@@ -2,6 +2,7 @@
 // Wrangler se správným nastavením: `npm run wrangler -- secret put NAZEV`, `npm run dev`, `npm run deploy`.
 // V kopii z tlačítka Deploy to Cloudflare spustí `deploy` nejdřív migrace, volá ho tam Workers Builds.
 import { execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { hasLocalConfig, wranglerArgs } from "./konfigurace.mjs";
 
 const argv = process.argv.slice(2);
@@ -30,4 +31,6 @@ function copyRepo() {
   }
 }
 const repo = button && argv.length === 1 ? copyRepo() : null;
-process.exitCode = failed || (await run(repo ? [...argv, "--var", "COPY_REPO:" + repo] : argv));
+// Bez workflow by nová verze neměla na GitHubu co nabídnout. Jeho vložení spustí nové nasazení, takže se stav sám opraví.
+const prepared = existsSync(".github/workflows/aktualizace.yml") ? 1 : 0;
+process.exitCode = failed || (await run(repo ? [...argv, "--var", "COPY_REPO:" + repo, "--var", "COPY_UPDATES:" + prepared] : argv));

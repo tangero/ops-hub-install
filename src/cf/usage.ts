@@ -2,6 +2,7 @@ import type { Env, ReportCheck } from "../types";
 import { connect, Results, missing, waiting, type Point, type SetName } from "./client";
 import { collectCrons } from "./cron";
 import { counters, type Meter, type Counter } from "./config";
+import { costWrite, total, type CostPart } from "../costs";
 
 const hour = 3600_000,
   day = 24 * hour;
@@ -92,8 +93,8 @@ async function cost(out: Results, end: number, missingData: Set<Counter>) {
     )
     .bind(id, iso(start), iso(end))
     .all<{ metric: string; n: number; total: number }>();
-  let amount = config.monthlyBase ?? 0,
-    projected = amount;
+  const items: CostPart[] = [];
+  if (config.monthlyBase != null) items.push({ name: "Paušál", amount: config.monthlyBase, projected: config.monthlyBase });
   for (const [key, meter] of prices) {
     const row = results.find((r) => r.metric === key);
     if (!row || row.n !== expected || missingData.has(key)) {
@@ -107,26 +108,24 @@ async function cost(out: Results, end: number, missingData: Set<Counter>) {
       return;
     }
     const charge = (n: number) => (Math.max(0, n - (meter.included ?? 0)) * meter.perMillion!) / 1_000_000;
-    amount += charge(row.total);
-    projected += charge((row.total * (next.getTime() - start)) / (end - start));
+    const used = charge(row.total);
+    const forecast = charge((row.total * (next.getTime() - start)) / (end - start));
+    items.push({ name: labels[key], amount: used, projected: forecast });
   }
   const basis = `Lineární odhad v UTC podle zadaného paušálu a cen. Měřené hodiny ${expected}. ${prices.map(([m]) => labels[m]).join(", ")}`;
   const ts = iso(end);
-  await db
-    .prepare(
-      `INSERT INTO costs(period,service,project_id,currency,amount,projected,measured_at,basis)
-   VALUES(?,'Cloudflare',?,'USD',?,?,?,?) ON CONFLICT(period,service,project_id,currency)
-   DO UPDATE SET amount=excluded.amount,projected=excluded.projected,measured_at=excluded.measured_at,basis=excluded.basis
-   WHERE measured_at<=excluded.measured_at`,
-    )
-    .bind(period, id, display(amount), display(projected), ts, basis)
-    .run();
+  const sum = total(items, iso(end - 1).slice(0, 10));
+  const money = (usd: number) => usd > 0 && usd < 0.005 ? "méně než 0,01" : display(usd);
+  await costWrite(db, {
+    period, ...sum, through: iso(next.getTime() - 1).slice(0, 10), basis,
+  }, "Cloudflare", id, ts).run();
+  const projected = sum.projected!;
   out.add(id, {
     id: "cf.cost",
     state: config.monthlyBudget != null && projected > config.monthlyBudget ? "warn" : "ok",
-    value: display(projected),
+    value: projected,
     unit: "USD",
-    message: `${period} · dosud asi ${display(amount)} USD, odhad na celý měsíc ${display(projected)} USD. ${basis}`,
+    message: `${period} · dosud asi ${money(sum.amount)} USD, odhad na celý měsíc ${money(projected)} USD. ${basis}`,
   });
 }
 

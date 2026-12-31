@@ -160,6 +160,11 @@ async function check() {
       stop("Nastav GITHUB_BILLING_ACCOUNT ve tvaru user/jmeno nebo org/jmeno v sekci [vars].");
     if ((workspace || args.includes("--railway")) && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(workspace))
       stop("Nastav RAILWAY_WORKSPACE na ID vybraného prostoru v sekci [vars].");
+    const cfBilling = setting("CF_BILLING_ACCOUNT"), team = setting("VERCEL_BILLING_TEAM");
+    if ((cfBilling || args.includes("--naklady-cf")) && !/^[0-9a-f]{32}$/.test(cfBilling))
+      stop("Nastav CF_BILLING_ACCOUNT na ID účtu Cloudflare v sekci [vars].");
+    if ((team || args.includes("--naklady-vercel")) && !/^team_[A-Za-z0-9]{1,64}$/.test(team))
+      stop("Nastav VERCEL_BILLING_TEAM na ID týmu ve tvaru team_… v sekci [vars].");
     for (const key of ["GITHUB_BUDGET_USD", "RAILWAY_BUDGET_USD"]) {
       const raw = setting(key);
       if (raw && (!/^\d+(?:\.\d+)?$/.test(raw) || Number(raw) <= 0 || Number(raw) >= 1e10))
@@ -706,6 +711,8 @@ async function publish(sites) {
     ["--ucet", "CF_USAGE_TOKEN"],
     ["--definice", "GITHUB_DEFINITIONS_TOKEN"],
     ["--actions", "GITHUB_BILLING_TOKEN"],
+    ["--naklady-cf", "CF_BILLING_TOKEN"],
+    ["--naklady-vercel", "VERCEL_BILLING_TOKEN"],
     ["--railway", "RAILWAY_VIEW_TOKEN"],
   ]) {
     if (args.includes(flag) && !secrets.has(key)) {
@@ -723,7 +730,9 @@ async function publish(sites) {
     ["upozornění do chatu", chat],
     ["definice kontrol", has("GITHUB_DEFINITIONS_TOKEN")],
     ["registrace domén", setting("DOMAINS_ENABLED") === "1"],
-    ["GitHub Actions", has("GITHUB_BILLING_TOKEN") && !!setting("GITHUB_BILLING_ACCOUNT")],
+    ["výdaje za GitHub", has("GITHUB_BILLING_TOKEN") && !!setting("GITHUB_BILLING_ACCOUNT")],
+    ["výdaje za Cloudflare", has("CF_BILLING_TOKEN") && !!setting("CF_BILLING_ACCOUNT")],
+    ["výdaje za Vercel", has("VERCEL_BILLING_TOKEN") && !!setting("VERCEL_BILLING_TEAM")],
     ["spotřeba Railway", has("RAILWAY_VIEW_TOKEN") && !!setting("RAILWAY_WORKSPACE")],
     ["měření účtu Cloudflare", has("CF_USAGE_TOKEN", "CF_CONFIG")],
     ["AI roboti (weby na Cloudflare)", has("CF_ANALYTICS_TOKEN")],

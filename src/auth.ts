@@ -37,9 +37,12 @@ export async function canRead(req: Request, env: Env): Promise<boolean> {
   const tok = bearer(req);
   if (!tok && (await session(req, env))) return true;
   if (tok && validWriteToken(tok, env)) return true;
-  if (tok && env.READ_TOKEN && env.READ_TOKEN !== env.MCP_TOKEN && timingSafeEqual(tok, env.READ_TOKEN)) return true;
+  if (tok && env.READ_TOKEN && env.READ_TOKEN !== env.MCP_TOKEN &&
+      ![env.SETUP_CODE, env.RECOVERY_CODE, env.CF_TOKEN].some(v => v?.trim() === env.READ_TOKEN) &&
+      timingSafeEqual(tok, env.READ_TOKEN)) return true;
   const jwt = req.headers.get("Cf-Access-Jwt-Assertion");
   if (jwt && env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD) {
+    if (env.ACCESS_OWNER_ONLY === "1") return !!await accessOwner(req, env);
     return verifyAccessJwt(jwt, env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD);
   }
   return false;
@@ -150,9 +153,9 @@ export async function session(req: Request, env: Env, hash = false): Promise<str
   if (!token) return null;
   const otisk = await sha256Hex(token);
   const row = await env.DB.prepare(
-    "SELECT p.id FROM sessions s JOIN passkeys p ON p.id=s.passkey_id WHERE s.token_sha256=? AND s.expires_at>?",
+    "SELECT p.id FROM sessions s JOIN passkeys p ON p.id=s.passkey_id WHERE s.token_sha256=? AND s.expires_at>? AND p.host=?",
   )
-    .bind(otisk, Date.now())
+    .bind(otisk, Date.now(), new URL(req.url).hostname)
     .first<{ id: string }>();
   return row ? (hash ? otisk : row.id) : null;
 }
@@ -164,6 +167,9 @@ function validWriteToken(token: string, env: Env) {
     write.length >= 32 &&
     write !== env.READ_TOKEN &&
     write !== env.MCP_TOKEN &&
+    write !== env.SETUP_CODE?.trim() &&
+    write !== env.RECOVERY_CODE?.trim() &&
+    write !== env.CF_TOKEN?.trim() &&
     timingSafeEqual(token, write)
   );
 }
@@ -179,8 +185,8 @@ export function loginHint(req: Request, env: Env): string | null {
   // Klíč putuje v hlavičce požadavku, ta mezery ani diakritiku nepřenese.
   if (/[^\x21-\x7e]/.test(write))
     return `Klíč WRITE_TOKEN obsahuje mezeru nebo znak s diakritikou, přihlásit se s ním nejde. ${where} a nahraď ho klíčem bez nich.`;
-  if (write === env.READ_TOKEN || write === env.MCP_TOKEN)
-    return `Klíč WRITE_TOKEN je stejný jako klíč pro čtení nebo MCP, hub ho proto nepřijímá. ${where} a nastav každému jiný.`;
+  if ([env.READ_TOKEN, env.MCP_TOKEN, env.CF_TOKEN, env.SETUP_CODE, env.RECOVERY_CODE].some((v) => v?.trim() === write))
+    return `Klíč WRITE_TOKEN je stejný jako jiný klíč nebo kód, hub ho proto nepřijímá. ${where} a nastav každému jiný.`;
   return "Klíč nesouhlasí. Zadej hodnotu WRITE_TOKEN, kterou máš uloženou u Workeru.";
 }
 
@@ -189,6 +195,10 @@ export async function author(req: Request, env: Env): Promise<string | null> {
   const tok = bearer(req);
   if (tok) return validWriteToken(tok, env) ? "vlastník (klíč)" : null;
   if (await session(req, env)) return "vlastník (passkey)";
+  return accessOwner(req, env);
+}
+
+async function accessOwner(req: Request, env: Env) {
   const jwt = req.headers.get("Cf-Access-Jwt-Assertion");
   if (
     !jwt ||

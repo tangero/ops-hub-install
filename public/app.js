@@ -25,12 +25,14 @@ const CHECK = {
   "guard.policy": "Strážce robotů",
   "domain.expires": "Konec registrace domény",
   "billing.actions": "Útrata za GitHub Actions",
+  "hub.billing.cloudflare": "Útrata za Cloudflare",
+  "hub.billing.vercel": "Útrata za Vercel",
   "billing.railway": "Spotřeba Railway",
   "gsc.search": "Vyhledávání Google",
   "ambersight.summary": "Nálezy v Ambersightu",
   "roboti.hlidac": "Hlídač robotů",
 };
-const checkName = (id) => CHECK[id] || (id.endsWith(":silent") ? "Ozývá se zdroj " + id.slice(0, -7) + "?" : id);
+const checkName = (id) => id.startsWith("hub:missing:") ? "Chybí měření " + id.slice(12) : CHECK[id] || (id.endsWith(":silent") ? "Ozývá se zdroj " + id.slice(0, -7) + "?" : id);
 const dot = (state) => el("span", { class: "dot " + state, title: STATE[state] || state });
 
 // Rozbalené vysvětlení pod řádkem webu; area null = všechno, co není v pořádku.
@@ -569,6 +571,7 @@ async function api(path, body) {
     loadSequence++;
     accessVersion++;
     localQuestions.clear();
+    clearCosts();
     writable = false;
     accessKey = "";
     $("#meta").textContent = "Pro zobrazení dat se přihlas.";
@@ -576,6 +579,7 @@ async function api(path, body) {
     $("#passkey").hidden = true;
     $("#workspace").hidden = true;
     $("#access").hidden = true;
+    showMailbox(false);
     if ($("#inspector").open) $("#inspector").close();
     const ended = accessVersion;
     const answer = await r.json().catch(() => null);
@@ -599,6 +603,8 @@ $("#login").addEventListener("submit", (e) => {
   e.preventDefault();
   accessVersion++;
   localQuestions.clear();
+  clearCosts();
+  showMailbox(false);
   accessKey = $("#token").value.trim();
   $("#token").value = "";
   load();
@@ -608,13 +614,17 @@ let loaded = false,
   loadSequence = 0;
 async function load() {
   const sequence = ++loadSequence;
+  let overviewLoaded = false;
   try {
     const o = await api("/v1/overview");
     if (sequence !== loadSequence) return;
+    overviewLoaded = true;
     $("#login").style.display = "none";
     $("#passkey").hidden = true;
     $("#workspace").hidden = false;
     $("#access").hidden = false;
+    // Pomalé čtení cen nesmí zdržet zobrazení webů a provozních výstrah.
+    const costs = currentView === "costs" || o.costsEnabled ? showCosts(!!o.costsEnabled) : clearCosts();
     await refreshWork(o, sequence);
     if (sequence !== loadSequence) return;
     $("#meta").textContent =
@@ -683,10 +693,15 @@ async function load() {
     if (location.hash.length > 1 && currentView === "sites" && !findingRoute())
       showDetail(location.hash.slice(1), !loaded);
     loaded = true;
+    await costs;
   } catch (e) {
     if (sequence !== loadSequence) return;
     if ($("#workspace").hidden) $("#meta").textContent = e.message;
     else {
+      if (!overviewLoaded) {
+        if (e.status === 403) clearCosts();
+        else failCostsRefresh();
+      }
       $("#loadError").textContent = "Přehled se nepodařilo obnovit. Zobrazené údaje mohou být starší. " + e.message;
       $("#loadError").hidden = false;
     }

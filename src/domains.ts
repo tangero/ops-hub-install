@@ -85,6 +85,10 @@ interface Site {
 }
 const minute = 60_000;
 const maxPerHost = 4;
+// Registr .cz odmítl i druhý dotaz hned po prvním, po pěti sekundách už odpověděl (změřeno 30. 12. 2026).
+const hostLimit: Record<string, number> = { "rdap.nic.cz": 1 };
+/** Začátek zprávy o omezení dotazů. Podle něj ho pozná hlídání ticha a rada na stránce. */
+export const REFUSED = "Registr dočasně odmítl čtení";
 const maxPerRun = 8;
 const ianaHost = new URL(bootstrap).hostname;
 
@@ -243,7 +247,7 @@ export async function runDomains(db: D1Database, now: Date, force = true) {
       } else {
         const host = endpoint.hostname,
           count = perHost.get(host) ?? 0;
-        if (total >= maxPerRun || count >= maxPerHost || blocked.has(host)) {
+        if (total >= maxPerRun || count >= (hostLimit[host] ?? maxPerHost) || blocked.has(host)) {
           // Čekání ve frontě není nové měření. Dřívější výsledek má stále původní čas.
           pending += group.length;
           continue;
@@ -263,7 +267,7 @@ export async function runDomains(db: D1Database, now: Date, force = true) {
           if (e instanceof RemoteHttpError && (e.status === 429 || e.status === 503 || e.retryAfter)) {
             paused = await pause(db, host, now, e);
             blocked.add(host);
-            status = unknown(`Registr dočasně odmítl čtení (HTTP ${e.status}). Další pokus hub odloží.`);
+            status = unknown(`${REFUSED} (HTTP ${e.status}). Další pokus hub odloží.`);
           }
         }
       }

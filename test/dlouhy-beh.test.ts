@@ -102,10 +102,10 @@ it.each(["2026-03-22", "2026-10-18"])(
         repeated,
         repeated + 1,
       ]);
-      expect(messages[0].body).toContain("a · web.health");
-      expect(messages[0].body).toContain("b · web.health");
-      expect(messages[1].body).toContain("b · web.health");
-      expect(messages[2].body).toContain("a · web.health");
+      expect(messages[0].body).toContain("a · Zdraví aplikace");
+      expect(messages[0].body).toContain("b · Zdraví aplikace");
+      expect(messages[1].body).toContain("b · Zdraví aplikace");
+      expect(messages[2].body).toContain("a · Zdraví aplikace");
       if (name === "slack") expect(messages.map((x) => x.body).join("")).not.toContain("testovacím");
     }
     const incidents = (await db.prepare("SELECT project_id,closed_at FROM alerts ORDER BY opened_at,project_id").all())

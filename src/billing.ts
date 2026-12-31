@@ -1,117 +1,45 @@
 import type { Env, ReportCheck } from "./types";
-import { account, publishChecks, remoteJson } from "./accounts";
-import { credential } from "./health";
-import { readJson } from "./http";
+import { account, publishChecks, remoteJson, RemoteHttpError } from "./accounts";
+import { closedGithubCost, github } from "./github-billing";
+import { amount, costWrite, dayMs as msDay, month, round, validity, type Cost } from "./costs";
+import { focusCost, UnassignedCosts } from "./focus";
+export { githubScope, actionsCost, githubCosts } from "./github-billing";
 
-type Cost = {
-  period: string;
-  basis: string;
-  amount: number;
-  projected: number | null;
-  minutes?: number;
-  through: string;
-};
-type Service = "github-billing" | "railway-usage";
-const names: Record<Service, string> = { "github-billing": "GitHub Actions", "railway-usage": "Railway" };
-const amount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e10;
-const round = (v: number) => Math.round(v * 1e6) / 1e6;
-const msDay = 86400_000;
-const validity = (ok: unknown): void => {
-  if (!ok) throw new Error("Neúplné údaje služby o spotřebě.");
-};
+export function billingSources(env: Env) {
+  return {
+    "github-billing": {
+      label: "GitHub",
+      check: "billing.actions",
+      scope: env.GITHUB_BILLING_ACCOUNT,
+      token: env.GITHUB_BILLING_TOKEN,
+    },
+    "cloudflare-billing": {
+      label: "Cloudflare",
+      check: "hub.billing.cloudflare",
+      scope: env.CF_BILLING_ACCOUNT,
+      token: env.CF_BILLING_TOKEN,
+    },
+    "vercel-billing": {
+      label: "Vercel",
+      check: "hub.billing.vercel",
+      scope: env.VERCEL_BILLING_TEAM,
+      token: env.VERCEL_BILLING_TOKEN,
+    },
+    "railway-usage": {
+      label: "Railway",
+      check: "billing.railway",
+      scope: env.RAILWAY_WORKSPACE,
+      token: env.RAILWAY_VIEW_TOKEN,
+    },
+  };
+}
+type Service = keyof ReturnType<typeof billingSources>;
+export const billingKey = (service: Service, scope: string) =>
+  service === "vercel-billing" ? scope : scope.toLowerCase();
+
 function estimate(total: number, start: number, end: number, now: Date) {
   const elapsed = now.getTime() - start;
   return elapsed >= msDay && elapsed < end - start ? round((total * (end - start)) / elapsed) : null;
-}
-export function githubScope(raw?: string) {
-  const match = /^(user|org)\/([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)$/.exec(raw ?? "");
-  if (!match) throw new Error("Zadej účet GitHub ve tvaru user/jmeno nebo org/jmeno.");
-  return { type: match[1], login: match[2] };
-}
-
-/** Souhrn používá pro délku běhu hrubé minuty, pro cenu čistou částku po slevách.
- * Započteme i úložiště Actions v USD. Nikdy jeho jednotky nepřičteme k minutám. */
-export function actionsCost(value: unknown, scope: string, now: Date): Cost {
-  const { type, login } = githubScope(scope);
-  const row = value as {
-    user?: string;
-    organization?: string;
-    timePeriod: { year: number; month: number };
-    usageItems: {
-      product: string;
-      unitType: string;
-      netAmount: number;
-      grossQuantity: number;
-      sku: string;
-    }[];
-  };
-  const year = now.getUTCFullYear(),
-    month = now.getUTCMonth() + 1;
-  const owner = type === "user" ? row?.user : row?.organization;
-  validity(
-    typeof owner === "string" &&
-      owner.toLowerCase() === login.toLowerCase() &&
-      row?.timePeriod?.year === year &&
-      row.timePeriod.month === month &&
-      Array.isArray(row.usageItems),
-  );
-  let usd = 0,
-    minutes = 0;
-  for (const item of row.usageItems) {
-    validity(
-      typeof item?.product === "string" &&
-        item.product.toLowerCase() === "actions" &&
-        amount(item.netAmount) &&
-        amount(item.grossQuantity) &&
-        typeof item.unitType === "string" &&
-        item.unitType.length > 0 &&
-        typeof item.sku === "string" &&
-        item.sku.length > 0,
-    );
-    usd += item.netAmount;
-    if (item.unitType.toLowerCase() === "minutes") minutes += item.grossQuantity;
-  }
-  validity(amount(usd) && amount(minutes));
-  const start = Date.UTC(year, month - 1, 1),
-    end = Date.UTC(year, month, 1);
-  return {
-    period: now.toISOString().slice(0, 7),
-    basis: "GitHub Actions po slevách. Odhad předpokládá stejné tempo výdajů do konce kalendářního měsíce v UTC.",
-    amount: round(usd),
-    projected: estimate(usd, start, end, now),
-    minutes: round(minutes),
-    through: new Date(end - 1).toISOString().slice(0, 10),
-  };
-}
-async function actions(env: Env, now: Date, scope: string) {
-  const { type, login } = githubScope(scope);
-  const endpoint = new URL(
-    `https://api.github.com/${type === "user" ? "users" : "organizations"}/${login}/settings/billing/usage/summary`,
-  );
-  endpoint.search = new URLSearchParams({
-    product: "Actions",
-    year: String(now.getUTCFullYear()),
-    month: String(now.getUTCMonth() + 1),
-  }).toString();
-  const r = await fetch(endpoint.toString(), {
-    headers: {
-      authorization: "Bearer " + env.GITHUB_BILLING_TOKEN!.trim(),
-      "user-agent": "ops-hub",
-      accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2026-03-10",
-    },
-    redirect: "manual",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!r.ok || r.headers.get("link")?.includes('rel="next"')) {
-    await r.body?.cancel();
-    throw new Error(`GitHub vrátil HTTP ${r.status} nebo neúplný souhrn.`);
-  }
-  const parsed = await readJson(r, 800000);
-  if ("error" in parsed) throw new Error("Neplatná odpověď služby GitHub.");
-  const cost = actionsCost(parsed.body, scope, now);
-  await credential(env.DB, "github-billing", now, r.headers.get("github-authentication-token-expiration"));
-  return cost;
 }
 
 const workspaceQuery = `query HubUsage($id:String!) { workspace(workspaceId:$id) { id customer { currentUsage billingPeriod { start end } } } }`;
@@ -160,37 +88,148 @@ async function railway(env: Env, now: Date, workspace: string) {
   return railwayCost(body, workspace, now);
 }
 
-export async function runBilling(env: Env, now: Date, service: Service) {
-  const github = service === "github-billing";
-  const scope = (github ? env.GITHUB_BILLING_ACCOUNT : env.RAILWAY_WORKSPACE)?.trim();
-  if (!scope) throw new Error("Chybí účet pro čtení spotřeby.");
-  const label = names[service];
-  const id = await account(env.DB, service, label, scope.toLowerCase(), now);
-  const base = { id: github ? "billing.actions" : "billing.railway", area: "Náklady" };
-  let cost: Cost;
+/** Opravu historie provádíme po uložení aktuálního výsledku. Zpoždění uzávěrky
+ * nesmí vynulovat ani označit za vadný nový měsíc. */
+async function closePrevious(env: Env, now: Date, service: Service, scope: string, id: string, label: string) {
+  if (service === "railway-usage") return "";
+  const pacific = service === "vercel-billing";
+  const current = month(now, pacific);
+  const m = month(new Date(current.start - 1));
   try {
-    cost = github ? await actions(env, now, scope) : await railway(env, now, scope);
+    const stored = await env.DB.prepare(
+      `SELECT json_extract(c.detail,'$.asOf') AS day,coalesce(c.measured_at,a.measured_at) AS measured_at,
+              c.projected,c.amount,a.amount AS actions_amount,s.first_attempt_at,s.empty_billing_period
+       FROM sources s LEFT JOIN costs c ON c.project_id=s.project_id AND c.period=? AND c.service=? AND c.currency='USD'
+       LEFT JOIN costs a ON s.source='hub-github-billing' AND a.project_id=s.project_id AND a.period=?
+         AND a.service='GitHub Actions' AND a.currency='USD'
+       WHERE s.project_id=? AND s.source=?`,
+    )
+      .bind(m.period, label, m.period, id, "hub-" + service)
+      .first<{
+        day: string | null;
+        measured_at: string | null;
+        projected: number | null;
+        amount: number | null;
+        actions_amount: number | null;
+        first_attempt_at: string | null;
+        empty_billing_period: string | null;
+      }>();
+    if (!stored) return "";
+    if (!stored.measured_at) {
+      // První spotřeba mohla přijít až poslední den. Nově připojenému účtu do minulosti nesaháme.
+      if (!stored.first_attempt_at || month(new Date(stored.first_attempt_at), pacific).start >= m.end) return "";
+      if (pacific && stored.empty_billing_period === m.period) return "";
+    } else {
+      const read = month(new Date(stored.measured_at), pacific);
+      // GitHub uvádí i rozpracovaný den, proto samotné datum posledního dne nestačí.
+      if (stored.day === m.through && read.start >= m.end) return "";
+      if (pacific && read.start === m.end && read.closed >= 2 && stored.projected === null) return "";
+    }
+    const final =
+      service === "github-billing"
+        ? await closedGithubCost(env, now, scope)
+        : await focusCost(env, now, service, scope, true);
+    if (!final && !stored.measured_at) {
+      // Vercel vynechává neúčtované dny. Ulož jen období, za které vrátil prázdný výpis
+      // i po dvou uzavřených dnech. Chybu čtení zopakujeme, částku 0 do historie nevkládáme.
+      if (pacific && current.closed >= 2)
+        await env.DB.prepare(
+          `UPDATE sources SET empty_billing_period=? WHERE project_id=? AND source='hub-vercel-billing'
+           AND (empty_billing_period IS NULL OR empty_billing_period<?)`,
+        )
+          .bind(m.period, id, m.period)
+          .run();
+      return "";
+    }
+    if (final?.detail && (!stored.day || stored.day <= final.detail.asOf)) {
+      if ((stored.amount || stored.actions_amount) && !final.detail.items.length)
+        return ` Výpis za ${m.period} se zatím nepodařilo doplnit.`;
+      const writes = [costWrite(env.DB, final, label, id, now.toISOString())];
+      if (service === "github-billing") {
+        writes.push(
+          env.DB.prepare(
+            "DELETE FROM costs WHERE period=? AND service='GitHub Actions' AND project_id=? AND currency='USD' AND measured_at<=?",
+          ).bind(m.period, id, now.toISOString()),
+        );
+      }
+      await env.DB.batch(writes);
+      return "";
+    }
+  } catch {
+    // Při dalším denním čtení se pokusíme znovu, bez předání chybového těla poskytovatele.
+  }
+  return ` Výpis za ${m.period} se zatím nepodařilo doplnit.`;
+}
+
+export async function runBilling(env: Env, now: Date, service: Service) {
+  const target = billingSources(env)[service];
+  const scope = target.scope?.trim();
+  if (!scope || !target.token?.trim()) throw new Error("Chybí účet nebo klíč pro čtení spotřeby.");
+  const label = target.label;
+  const id = await account(env.DB, service, label, billingKey(service, scope), now);
+  const base = { id: target.check, area: "Náklady" };
+  let cost: Cost | null, actions: Cost | undefined;
+  try {
+    if (service === "github-billing") {
+      ({ cost, actions } = await github(env, now, scope));
+    } else if (service === "railway-usage") cost = await railway(env, now, scope);
+    else {
+      cost = await focusCost(env, now, service, scope);
+      // Zpětná sleva může snížit částku. Prázdný či kratší výpis po měření ale není takovou opravou.
+      const previous = await env.DB.prepare(
+        "SELECT json_extract(detail,'$.asOf') AS day FROM costs WHERE period=? AND service=? AND project_id=? AND currency='USD'",
+      )
+        .bind(month(now, service === "vercel-billing").period, label, id)
+        .first<{ day: string | null }>();
+      validity(!previous || (cost?.detail && (!previous.day || previous.day <= cost.detail.asOf)));
+    }
   } catch (err) {
     const reason =
-      err instanceof Error && /^GitHub vrátil HTTP \d{3} nebo neúplný souhrn\.$/.test(err.message)
+      err instanceof RemoteHttpError || err instanceof UnassignedCosts
         ? err.message
-        : "Zkontroluj účet, oprávnění a zúčtovací období.";
+        : err instanceof Error && /^GitHub vrátil HTTP \d{3} nebo neúplný souhrn\.$/.test(err.message)
+          ? err.message
+          : "Zkontroluj účet, oprávnění a zúčtovací období.";
     const message = `Spotřebu ${label} se nepodařilo načíst. ${reason}`;
     await publishChecks(env.DB, id, service, [{ ...base, state: "unknown", message }], now, 1440, { error: message });
+    // Opakování téhož výpisu za pár minut smluvní položky k účtu nepřiřadí.
+    if (err instanceof UnassignedCosts) return { message, partial: true };
     throw new Error(message);
+  }
+  const monitored = actions ?? cost;
+  if (!monitored) {
+    // Před první půlnocí se služba vůbec nečetla. Dřívější chybu, ticho ani
+    // poplach nemůže ukončit samotná změna kalendáře. Nezapisuj ani úspěch úlohy.
+    if (!month(now, service === "vercel-billing").closed) {
+      const source = "hub-" + service;
+      const unresolved = await env.DB.prepare(
+        `SELECT 1 FROM sources s LEFT JOIN checks_current c
+           ON c.project_id=s.project_id AND c.check_id=s.source || ':silent'
+         WHERE s.project_id=? AND s.source=? AND
+           (s.last_error IS NOT NULL OR s.failures>0 OR c.state='fail')`,
+      )
+        .bind(id, source)
+        .first();
+      if (unresolved) return false as const;
+    }
+    const message = `${label} zatím nemá vykázané položky za tento měsíc.`;
+    // Žádný problém k řešení ani potvrzené měření. Předchozí last_ok_at se neposune.
+    await publishChecks(env.DB, id, service, [{ ...base, state: "ok", message }], now, 1440, { waiting: true });
+    return message + (await closePrevious(env, now, service, scope, id, label));
   }
   const ts = now.toISOString(),
     show = (n: number) => n.toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-  const budget = github ? env.GITHUB_BUDGET_USD : env.RAILWAY_BUDGET_USD;
+  const budget = actions ? env.GITHUB_BUDGET_USD : service === "railway-usage" ? env.RAILWAY_BUDGET_USD : undefined;
   if (budget && (!amount(Number(budget)) || Number(budget) === 0))
     throw new Error("Rozpočet musí být kladná částka v USD.");
-  const over = !!budget && Math.max(cost.amount, cost.projected || 0) > Number(budget);
+  const over = !!budget && Math.max(monitored.amount, monitored.projected || 0) > Number(budget);
   const message = [
-    cost.minutes != null ? `Běhy celkem ${cost.minutes} min.` : "",
-    `Dosud ${show(cost.amount)} USD.`,
-    cost.projected != null
-      ? `Odhad do ${cost.through} je ${show(cost.projected)} USD.`
-      : "Odhad je dostupný po celém dni.",
+    actions ? `Běhy Actions celkem ${actions.minutes} min.` : "",
+    monitored.detail ? `Data k ${monitored.detail.asOf}.` : "",
+    `Dosud ${show(monitored.amount)} USD.`,
+    monitored.projected != null
+      ? `Odhad do ${monitored.through} je ${show(monitored.projected)} USD.`
+      : "Na odhad zatím chybí dostatek čerstvých údajů.",
     budget ? `Rozpočet ${show(Number(budget))} USD.` : "",
   ]
     .filter(Boolean)
@@ -199,18 +238,33 @@ export async function runBilling(env: Env, now: Date, service: Service) {
     ...base,
     state: over ? "warn" : "ok",
     message,
-    value: cost.amount,
+    value: monitored.amount,
     unit: "USD",
-    details: [{ title: "Jak částka vznikla", lines: [cost.basis] }],
+    details: [{ title: "Jak částka vznikla", lines: [monitored.basis] }],
   };
-  const before = [
-    env.DB.prepare(
-      `INSERT INTO costs(period,service,project_id,currency,amount,projected,measured_at,basis)
-   VALUES(?,?,?,'USD',?,?,?,?) ON CONFLICT(period,service,project_id,currency)
-   DO UPDATE SET amount=excluded.amount,projected=excluded.projected,measured_at=excluded.measured_at,basis=excluded.basis
-   WHERE costs.measured_at<=excluded.measured_at`,
-    ).bind(cost.period, label, id, cost.amount, cost.projected, ts, cost.basis),
-  ];
-  await publishChecks(env.DB, id, service, [check], now, 1440, { before });
-  return `${label} · spotřeba za období od ${cost.period} uložena.`;
+  if (!cost) {
+    const missing = "Chybí součet za všechny produkty GitHubu. Rozpočet Actions se dál hlídá.";
+    await publishChecks(env.DB, id, service, [check], now, 1440, { missing });
+    return { message: missing, partial: true };
+  }
+  const missing = cost.detail?.omitted
+    ? "Cloudflare uvádí i položky bez účtu nebo mimo USD. V součtu nejsou zahrnuté."
+    : "";
+  await publishChecks(env.DB, id, service, [check], now, 1440, {
+    missing,
+    onSample: (guard) => {
+      const writes = [costWrite(env.DB, cost, label, id, ts, guard)];
+      // Starší vydání uložilo jen Actions. Po úspěšném čtení měsíce je už zahrnuje GitHub.
+      if (actions)
+        writes.push(
+          env.DB.prepare(
+            `DELETE FROM costs WHERE period=? AND project_id=? AND service='GitHub Actions' AND measured_at<=? AND ${guard.sql}`,
+          ).bind(cost.period, id, ts, ...guard.args),
+        );
+      return writes;
+    },
+  });
+  const note = await closePrevious(env, now, service, scope, id, label);
+  if (missing) return { message: missing + note, partial: true };
+  return `${label} · spotřeba za období od ${cost.period} uložena.` + note;
 }

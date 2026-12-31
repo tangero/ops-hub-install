@@ -151,3 +151,49 @@ it("adresu hubu do upozornění určí jen přihlášený správce a platí prvn
   expect((await visit(base, WRITE, null)).status).toBe(200);
   expect(await handleScheduled(env, new Date(Date.now() + 120_000), null)).toBe(true);
 });
+
+it("pauza, návrat, trvalé vyřazení a nová evidence téže adresy se nepromíchají", async () => {
+  const db = env.DB;
+  await post({ revision: 0, add: "example.com" });
+  await db.prepare("INSERT INTO push_tokens(project_id,token_sha256,created_at) VALUES('example.com','otisk','2026-01-01')").run();
+  await db.prepare("INSERT INTO check_events(project_id,check_id,to_state,at,message) VALUES('example.com','pokus','ok','2026-01-01','starý web')").run();
+  const issued = () => db.prepare("SELECT 1 FROM push_tokens WHERE project_id='example.com'").first();
+  const pause = await (await post({ revision:1, remove:"example.com" })).json() as any;
+  expect(pause.sites.paused).toEqual([{id:"example.com", name:"example.com"}]);
+  expect((await get("/v1/monitoring")).sites).not.toHaveProperty("paused");
+  expect(await issued()).toBeTruthy();
+  expect(await active()).toEqual([]);
+  expect((await post({revision:2,add:"example.com"})).status).toBe(409);
+  expect((await post({revision:2,resume:"example.com"})).status).toBe(200);
+  expect(await issued()).toBeTruthy();
+  expect(await active()).toEqual(["example.com"]);
+  const retire = {revision:3,remove:"example.com",retire:true};
+  expect((await post(retire,READ)).status).toBe(403);
+  expect((await post({...retire,revision:1})).status).toBe(409);
+  expect(await issued()).toBeTruthy();
+  expect((await post(retire)).status).toBe(200);
+  expect(await issued()).toBeNull();
+  expect(await active()).toEqual([]);
+  const fresh = await (await post({ revision:4, add:"example.com" })).json() as any;
+  expect(fresh.id).toMatch(/^example\.com-r[a-f0-9]{16}$/);
+  expect(JSON.stringify(await get("/v1/projects/" + fresh.id))).not.toContain("starý web");
+  expect((await get("/v1/projects/example.com")).error).toBeTruthy();
+  expect(await db.prepare("SELECT 1 FROM check_events WHERE message='starý web'").first()).toBeTruthy();
+  expect(await db.prepare("SELECT 1 FROM push_tokens WHERE project_id=?").bind(fresh.id).first()).toBeNull();
+  expect((await post({revision:5,remove:fresh.id})).status).toBe(200);
+  expect((await post({revision:6,remove:fresh.id,retire:true})).status).toBe(200);
+  expect(await db.prepare("SELECT count(*) n FROM retired_projects").first()).toEqual({n:2});
+});
+
+it("selhání zápisu seznamu vrátí i odvolání oprávnění a auditní stopu", async () => {
+  const db = env.DB;
+  await post({ revision:0,add:"example.com" });
+  await db.prepare("INSERT INTO push_tokens(project_id,token_sha256,created_at) VALUES('example.com','otisk','2026-01-01')").run();
+  await db.prepare("CREATE TRIGGER stop_list BEFORE UPDATE ON site_list BEGIN SELECT RAISE(ABORT,'zkouška'); END").run();
+  const {changeSites} = await import("../src/sites");
+  await expect(changeSites(db,{revision:1,remove:"example.com",retire:true},new Date())).rejects.toThrow("zkouška");
+  expect(await active()).toEqual(["example.com"]);
+  for (const table of ["retired_projects","admin_events WHERE action='retire'"])
+    expect(await db.prepare("SELECT 1 FROM " + table).first()).toBeNull();
+  expect(await db.prepare("SELECT 1 FROM push_tokens").first()).toBeTruthy();
+});

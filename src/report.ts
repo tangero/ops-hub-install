@@ -1,7 +1,22 @@
-import { safeError } from "./redact";
+import { reservedCheck } from "./check-id.ts";
+import { displayLink, safeError } from "./redact";
 import { calendarDay, timestamp } from "./time";
 import { STATES, type CheckState, type Report, type ReportCheck } from "./types";
 import { BOT_METRICS, saveMetrics, type BotMetric, type MetricValue } from "./bots";
+
+// U ručně zaslaného odkazu už validateReport ponechala jen původ.
+// Pouze dva konkrétní odkazy generované konektory vyžadují parametry nebo fragment.
+function checkLink(source: string, input?: string) {
+  if (!input) return undefined;
+  const base = displayLink(input, true);
+  if (!base) return undefined;
+  if (source === "hub-ga4" && /^https:\/\/analytics\.google\.com\/analytics\/web\/#\/p\d+\/reports\/intelligenthome$/.test(input))
+    return input;
+  if (source === "hub-matomo" && base.endsWith("/index.php") && input.startsWith(base) &&
+      /^\?module=CoreHome&action=index&idSite=\d+&period=day&date=yesterday$/.test(input.slice(base.length)))
+    return input;
+  return base;
+}
 
 export const MAX_BODY_BYTES = 32 * 1024;
 export const MAX_CHECKS = 100;
@@ -16,22 +31,11 @@ const METRIC_MAX_AGE_DAYS = 40;
 
 const ID_RE = /^[a-z0-9][a-z0-9._:-]{0,79}$/;
 
-// Pevná jména konektorů. Samostatnou předponu potřebují jen rodiny s proměnnou částí.
-// Třeba web.build a billing.stripe jsou platné kontroly odesílané webem.
-const INTERNAL_CHECKS = new Set([
-  "web.uptime", "web.health", "security.alerts", "security.triage", "traffic.visits",
-  "ai.roboti", "ambersight.summary", "gsc.search", "domain.expires", "guard.policy",
-  "billing.actions", "billing.railway",
-]);
-function reservedCheck(id: string) {
-  return INTERNAL_CHECKS.has(id) || /^(?:hub[.:]|cf\.|finding:)/.test(id) || id.endsWith(":silent");
-}
-
 export type ValidationResult = { ok: true; report: Report } | { ok: false; errors: string[] };
 
 function str(v: unknown, max: number): string | undefined {
   // Před uložením ukryj i údaj, který by řez omezující délku zprávy rozřízl.
-  return typeof v === "string" ? safeError(v.slice(0, max + 256), undefined, max) : undefined;
+  return typeof v === "string" ? safeError(v, undefined, max) : undefined;
 }
 
 function validLink(value: unknown) {
@@ -106,8 +110,8 @@ export function validateReport(body: unknown, now = new Date()): ValidationResul
         area: str(o.area, 40),
         value: o.value as number | undefined,
         unit: str(o.unit, 20),
-        message: str(o.message, 500),
-        link: o.link as string | undefined,
+        message: str(o.message, 250),
+        link: typeof o.link === "string" ? displayLink(o.link) : undefined,
         observed_at,
       });
     });
@@ -257,7 +261,9 @@ export async function applyReport(
     stmts.push(db.prepare("SELECT check_id,state FROM checks_current WHERE project_id=?").bind(report.project));
   const rewriteBefore = new Date(now.getTime() - REWRITE_AFTER_MS).toISOString();
   for (const c of report.checks) {
-    const details = c.details?.length ? JSON.stringify(c.details) : null;
+    const details = report.source !== "hub-gsc" && c.details?.length
+      ? JSON.stringify(c.details.map(d => ({ title: d.title, lines: d.lines, link: displayLink(d.link ?? "", true) })))
+      : null;
     // Při stejném stavu a společném čase se kontrola po dobu 6 h nepřepisuje.
     // Později přijatý vlastní čas proto porovnáme i se vzorkem u zdroje.
     if (push && !c.observed_at) implicit[c.id] = sample;
@@ -307,7 +313,7 @@ export async function applyReport(
           c.value ?? null,
           c.unit ?? null,
           c.message ?? null,
-          c.link ?? null,
+          checkLink(report.source, c.link) ?? null,
           details,
           c.observed_at ?? (retryReading ? nowIso : sample),
           nowIso,

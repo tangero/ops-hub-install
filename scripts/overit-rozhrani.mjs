@@ -313,6 +313,166 @@ try {
     await noOverflow();
     await ai.screenshot({ path: output + "/mereni-ai" + width + ".png" });
     await refresh();
+    // Bez připojených účtů nezabere pás žádné místo a nevzniká další požadavek.
+    assert.ok(!requests.some(([, url]) => url.endsWith("/v1/costs")));
+    assert.equal(await page.locator("#costStrip").isVisible(), false);
+    await page.click('[data-view="costs"]');
+    await page.locator("#costRows details").first().waitFor();
+    assert.equal(await page.locator("#costRows summary").filter({ hasText: "Nepřipojeno" }).count(), 3);
+    await page.locator("#costRows summary").first().click();
+    await page.getByText(/Pro čtení cen nastav CF_BILLING_ACCOUNT/).waitFor();
+    const dates = { period: "2026-12", through: "2026-12-31", asOf: "2026-12-15", measuredAt: "2026-12-16T03:00:00Z" };
+    const providers = [
+      { ...dates, name: "Cloudflare", model: true, state: "ok", amount: 8, projected: 11.2,
+        basis: "Odhad podle vlastních cen za Workers a D1.", items: [
+          { name: "Paušál", amount: 5, projected: 5 }, { name: "Workers", amount: 3, projected: 6.2 },
+          { name: "D1", amount: 0, projected: 0 }] },
+      { ...dates, name: "Vercel", state: "stale", amount: 120, projected: null, basis: "Poslední měření.", items: [] },
+      { ...dates, name: "GitHub", state: "ok", amount: 16.3, projected: 33.69,
+        charges: { gross: 63.8, discount: 47.5 },
+        basis: "Cena po slevách.", items: [{ name: "<b>Ukázka</b>", amount: 16.3, projected: 33.69 }] },
+    ];
+    await page.route("**/v1/costs", (r) => r.fulfill({ json: { providers } }), { times: 1 });
+    await refresh();
+    assert.match(await page.locator("#costTitle").innerText(), /prosinec 2026/);
+    assert.match(await page.locator("#costRows summary").first().innerText(), /11,20/);
+    assert.match(await page.locator("#costRows details[open] li").last().innerText(), /0,00/);
+    assert.match(await page.locator("#costRows summary").nth(1).innerText(), /Starší údaje.*[\s\S]*—/);
+    await noOverflow();
+    await page.screenshot({ path: output + "/costs" + width + ".png", fullPage: true });
+    await page.click('[data-view="sites"]');
+    await page.evaluate(() => clearCosts());
+    await page.route("**/v1/overview", async (r) => {
+      const response = await r.fetch();
+      await r.fulfill({ response, json: { ...await response.json(), costsEnabled: true } });
+    }, { times: 1 });
+    // Nech ceny čekat. Přehled přitom musí obnovit tabulku a ponechat pro pás stejnou výšku.
+    const previousRow = await page.locator("#matrix tbody tr").first().elementHandle();
+    const gate = Promise.withResolvers();
+    await page.route("**/v1/costs", async (r) => {
+      await gate.promise;
+      await r.fulfill({ json: { providers } });
+    }, { times: 1 });
+    await page.click("#refresh");
+    const strip = page.locator("#costStrip");
+    let loadingHeight;
+    try {
+      await strip.getByText("Načítám náklady…").waitFor();
+      await page.waitForFunction((row) => !row.isConnected, previousRow);
+      await page.locator("#matrix tbody tr").first().waitFor();
+      loadingHeight = await strip.evaluate((e) => e.offsetHeight);
+    } finally {
+      gate.resolve();
+    }
+    await page.waitForSelector("#refresh:enabled");
+    assert.equal(await strip.locator("button").count(), 3);
+    assert.equal(await strip.locator(".stripBar").count(), 2);
+    assert.equal(await strip.locator(".stripBar").last().evaluate((bar) => bar.style.getPropertyValue("--expected")), "100%");
+    assert.match(await strip.innerText(), /16,30\s*→\s*33,69/);
+    assert.doesNotMatch(await strip.evaluate((e) => e.outerHTML), /63,80|47,50|Hrubá částka|Slevy/);
+    const height = await strip.evaluate((e) => e.offsetHeight);
+    assert.equal(height, loadingHeight);
+    assert.ok(await strip.evaluate((e) => e.getBoundingClientRect().top <= document.querySelector("header").offsetHeight + 10));
+    assert.ok(height <= (width >= 900 ? 40 : 52), "Výška pásu " + height + " px na šířce " + width);
+    await noOverflow();
+    await page.screenshot({ path: output + "/strip" + width + ".png" });
+    if (width === 320) {
+      // Částky pod jeden cent, dobropis a vyšší ceny nesmí přidat řádek.
+      const edges = [
+        { ...providers[0], amount: 0.00024, projected: 0.00123 },
+        { ...providers[1], state: "ok", amount: -0.0001, projected: -0.0001 },
+        { ...providers[2], amount: 1240.23, projected: 4564.78, charges: { gross: 1287.73, discount: 47.5 } },
+      ];
+      await page.route("**/v1/costs", (r) => r.fulfill({ json: { providers: edges } }), { times: 1 });
+      await page.evaluate(() => showCosts());
+      assert.match(await strip.locator("button").first().getAttribute("aria-label"), /< 0,01/);
+      assert.match(await strip.locator("button").last().getAttribute("aria-label"), /1\s240,23/);
+      for (const w of [900, 320]) {
+        await page.setViewportSize({ width: w, height: 865 });
+        const h = await strip.evaluate((e) => e.offsetHeight);
+        assert.ok(h > 0 && h <= (w >= 900 ? 40 : 52), "Výška pásu " + h + " px na šířce " + w);
+        assert.ok(await strip.locator("button").evaluateAll((cells) => cells.every((c) => c.scrollWidth <= c.clientWidth)));
+      }
+    }
+    await strip.locator("button").last().press("Enter");
+    assert.equal(await page.locator("#costRows details").last().evaluate((d) => d.open), true);
+    const charges = page.locator("#costRows .costCharges");
+    assert.deepEqual(await charges.locator("dt").allTextContents(), ["Hrubá částka", "Slevy", "K účtování"]);
+    assert.deepEqual((await charges.locator("dd").allTextContents()).map((s) => s.replaceAll(/\s/g, "")), [
+      width === 320 ? "1287,73USD" : "63,80USD", "−47,50USD", width === 320 ? "1240,23USD" : "16,30USD",
+    ]);
+    await noOverflow();
+    await page.screenshot({ path: output + "/github" + width + ".png", fullPage: true });
+    assert.equal(await page.locator("#costRows li b").count(), 0);
+    assert.match(await page.locator("#costRows").innerText(), /<b>Ukázka<\/b>/);
+    // Otevřený účet, zaměření a posun uživatel změní ještě během pravidelné obnovy.
+    const extended = providers.map((p,i) => i ? p : { ...p, state:"partial", projected:null,
+      basis:"Položky bez účtu nebo mimo USD jsou vynechané.",
+      items: Array.from({length:36}, (_,j) => ({name:"Služba "+j,amount:0.1,projected:null})) });
+    await page.route("**/v1/costs", (r) => r.fulfill({ json: { providers:extended } }), { times: 1 });
+    await page.evaluate(() => showCosts());
+    assert.match(await strip.locator("button").first().textContent(), /Část /);
+    assert.match(await page.locator("#costRows summary").first().innerText(), /Jen část výpisu/);
+    const pending = Promise.withResolvers();
+    await page.route("**/v1/costs",async (r) => {
+      await pending.promise;
+      await r.fulfill({json:{providers:extended}});
+    }, {times:1});
+    const old = await page.locator("#costRows details").last().elementHandle();
+    const updating = page.evaluate(() => showCosts());
+    let position;
+    try {
+      await page.waitForSelector("#costs[aria-busy]");
+      assert.equal(await old.evaluate((node) => node.isConnected && node.open),true);
+      position = await page.evaluate(() => {
+        const rows = document.querySelectorAll("#costRows details");
+        rows[0].open = true;
+        rows[1].open = true;
+        rows[2].querySelector("summary").focus();
+        window.scrollTo(0,document.documentElement.scrollHeight);
+        return window.scrollY;
+      });
+      assert.ok(position>0);
+    } finally { pending.resolve(); }
+    await updating;
+    assert.equal(await page.locator("#costRows details[open]").count(),3);
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector("#costRows details:last-child summary")),true);
+    assert.equal(await page.evaluate(()=>window.scrollY),position);
+    await page.route("**/v1/costs", (r) => r.fulfill({ status: 503, body: "" }), { times: 1 });
+    await page.evaluate(() => showCosts());
+    await page.getByText(/Náklady se nepodařilo načíst/).waitFor();
+    assert.equal(await page.locator("#costRows details[open]").count(), 3);
+    assert.equal(await charges.count(), 1);
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector("#costRows details:last-child summary")),true);
+    assert.match(await page.locator("#costRows summary").last().innerText(),/Starší údaje[\s\S]*16,30[\s\S]*—/);
+    assert.doesNotMatch(await page.locator("#costRows").innerText(), /33,69/);
+    assert.equal(await strip.locator(".stripForecast").count(),0);
+    await noOverflow();
+    // Pozdní odpověď se po odpojení účtu nesmí znovu zobrazit.
+    const logout = Promise.withResolvers();
+    await page.route("**/v1/costs", async (r) => {
+      await logout.promise;
+      await r.fulfill({json:{providers}});
+    },{times:1});
+    const late = page.evaluate(() => showCosts());
+    try {
+      await page.waitForSelector("#costs[aria-busy]");
+      await page.evaluate(() => clearCosts());
+    } finally { logout.resolve(); }
+    await late;
+    assert.equal(await page.locator("#costRows details").count(), 0);
+    assert.equal(await charges.count(), 0);
+    assert.equal(await strip.locator("button").count(),0);
+    // Chyba hlavního přehledu přijde ještě před načtením cen a také musí skrýt předpověď.
+    await page.route("**/v1/costs", (r) => r.fulfill({ json:{providers} }), { times: 1 });
+    await page.evaluate(() => showCosts(true));
+    assert.ok(await strip.locator(".stripForecast").count() > 0);
+    await page.route("**/v1/overview", (r) => r.fulfill({ status:503, body:"" }), { times: 1 });
+    await refresh();
+    assert.match(await strip.locator("button").last().textContent(), /Starší .*16,30/);
+    assert.equal(await strip.locator(".stripForecast").count(),0);
+    assert.match(await page.locator("#costRows summary").last().innerText(),/Starší údaje[\s\S]*16,30[\s\S]*—/);
+    await page.evaluate(() => clearCosts());
     await page.click('[data-view="tasks"]');
     await page.click("#access");
     await page.fill("#inspector input", write);
@@ -463,6 +623,32 @@ try {
         await page.locator(".history").filter({ hasText: fields.note }).waitFor();
         await noOverflow();
       };
+      // U domény stačí jedna volba, odklad na pět dní i důvod doplní stránka.
+      let paid;
+      const ends = new Date(Date.now() + 4 * 86400_000).toISOString().slice(0, 10);
+      await page.route(/\/v1\/findings\/\d+$/, async (r) => {
+        if (r.request().method() === "POST") {
+          paid = r.request().postDataJSON();
+          return r.fulfill({ status: 409, json: { error: "Jen zkouška" } });
+        }
+        const response = await r.fetch(), body = await response.json();
+        await r.fulfill({ response, json: { ...body, finding: { ...body.finding, kind: "check", check_id: "domain.expires", evidence: { ...body.finding.evidence, message: "datum konce " + ends } } } });
+      });
+      await page.getByRole("button", { name: /Všechny dotčené weby/ }).click();
+      await page.locator(".groupSite").first().click();
+      await page.selectOption(".edit [name=action]", "paid");
+      await page.getByText("Jinak se připomene").waitFor();
+      await noOverflow();
+      await page.click(".edit button[type=submit]");
+      await page.getByText("Jen zkouška").waitFor();
+      assert.equal(paid.action, "defer");
+      assert.equal(paid.note, "Zaplaceno, čekám na registr");
+      // Do konce registrace zbývají čtyři dny, odklad proto skončí den před ním.
+      assert.equal(paid.until, new Date(Date.parse(ends) - 86400_000).toISOString());
+      await page.unroute(/\/v1\/findings\/\d+$/);
+      await page.getByRole("button", { name: /Všechny dotčené weby/ }).click();
+      await page.locator(".groupSite").first().click();
+      await page.locator(".edit [name=action] option[value=assess]").waitFor({ state: "attached" });
       const date = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 16);
       await change("defer", { until: date, condition: "Vyjde aktualizace", note: "Naplánované připomenutí" });
       await page.getByRole("button", { name: /Všechny dotčené weby/ }).click();
@@ -481,7 +667,12 @@ try {
     }
     assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(write));
     await page.click("#close");
+    // Historie v detailu se načte dřív než seznam změn. Porovnej až úplný stav po zápisu.
+    await refresh();
     await page.click('[data-view="changes"]');
+    // Poslední úprava výš mohla doběhnout až po vykreslení, seznam se proto před počítáním obnoví.
+    await page.click("#refresh");
+    await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
     await page.locator(".activity").first().waitFor();
     const reloadRead = async () => {
       await page.reload();
@@ -523,9 +714,19 @@ try {
       console.log("Změny po stránkách bez opakování a po chybě přenosu", full);
     }
     if (width === 390) {
+      await page.route("**/v1/costs", (r) => r.fulfill({json:{providers}}),{times:1});
+      await page.evaluate(() => showCosts(true));
+      assert.equal(await charges.count(),1);
+      await page.route("**/v1/overview", async (r) => {
+        const response=await r.fetch();
+        await r.fulfill({response,json:{...await response.json(),costsEnabled:true}});
+      },{times:1});
+      await page.route("**/v1/costs", (r) => r.fulfill({json:{providers}}),{times:1});
       await page.route("**/v1/findings?*", (r) => r.fulfill({ status: 401, body: "" }), { times: 1 });
       await refresh();
       await page.waitForSelector("#login");
+      assert.equal(await charges.count(),0);
+      assert.equal(await strip.locator("button").count(),0);
       assert.equal(await page.isVisible("#workspace"), false);
       assert.match(await page.locator("#meta").innerText(), /přihlas/);
       await page.fill("#token", read);
@@ -563,10 +764,130 @@ try {
     }
     const external = requests.filter((r) => !r[1].startsWith(base + "/"));
     assert.equal(external.length, 0);
-    assert.equal(requests.filter((r) => r[0] === "POST").length, width === 320 ? 6 : 2);
+    assert.equal(requests.filter((r) => r[0] === "POST").length, width === 320 ? 7 : 2);
     console.log("Ověřeno v šířce " + width + " px.");
     await ctx.close();
   }
+  // Žádný skutečný požadavek mimo testovací hub. Odeslání simuluje i výpadek po přijetí.
+  for(const width of [1366,390,320]){
+    const ctx=await browser.newContext({locale:"cs-CZ",viewport:{width,height:865},reducedMotion:"reduce"});
+    const page=await ctx.newPage();
+    page.setDefaultTimeout(7500);
+    page.on("pageerror",e=>errors.push(e.message));
+    const actions=[], reports=[];
+    let visible=false, canManage=false, published=null;
+    const original="Hodil by se mi v přehledu i součet za celý rok. Teď si musím sčítat jednotlivé měsíce.";
+    const item={id:7,revision:1,kind:"idea",topic:"costs",created_at:"2026-11-18T12:00:00Z",message:original,has_contact:1,bucket:"new"};
+    const alert={...item,id:6,kind:"security",topic:"websites",has_contact:0,message:"Na telefonu zůstane po odhlášení zobrazená část přehledu. <b>Ukázka bez dat.</b>"};
+    await page.route("**/*",async route=>{
+      const req=route.request(),u=new URL(req.url());
+      if(u.origin!==base){ errors.push("Cizí spojení při otevření schránky.");return route.abort(); }
+      if(u.pathname==="/v1/feedback"){
+        reports.push(req.postDataJSON());
+        return reports.length===1 ? route.fulfill({status:503,json:{error:"unavailable"}})
+          : route.fulfill({status:202,json:{accepted:true}});
+      }
+      if(u.pathname==="/v1/monitoring" && canManage){
+        const res=await route.fetch();
+        return route.fulfill({json:{...await res.json(),feedbackAdmin:true}});
+      }
+      if(u.pathname==="/v1/feedback/inbox"){
+        assert.equal(canManage,true);
+        if(req.method()==="POST"){
+          const v=req.postDataJSON();
+          actions.push(v);
+          if(v.action==="contact")return route.fulfill({json:{email:"zkouska@example.org"}});
+          if(v.action==="publish"){published={...item,...v,bucket:"public",revision:2};visible=true;}
+          if(v.action==="withdraw")visible=false;
+          return route.fulfill({json:{ok:true}});
+        }
+        const filter=u.searchParams.get("filter");
+        if(filter==="count")return route.fulfill({json:{count:2}});
+        const news=visible?[alert]:[item,alert];
+        return route.fulfill({json:{items:filter==="new"?news:filter==="public"&&visible?[published]:[],
+          more:false,counts:{new:news.length,public:visible?1:0,closed:0}}});
+      }
+      return route.continue();
+    });
+    await page.goto(base);
+    await page.fill("#token",read);
+    await page.click("#login button");
+    await page.waitForSelector("#matrix tbody tr");
+    assert.equal(await page.locator("#mailbox").isVisible(),false);
+    await page.click("#reportBug");
+    await page.waitForSelector("dialog.fb[open]");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("dialog.fb",{state:"detached"});
+    assert.equal(await page.evaluate(()=>document.activeElement.id),"reportBug");
+    assert.deepEqual(reports,[]);
+    await page.click("#reportBug");
+    await page.click(".fb-types label:nth-of-type(2)");
+    assert.match(await page.locator("#fb-help").innerText(),/pomohlo/);
+    await page.selectOption("#fb-topic","costs");
+    await page.fill("#fb-text","Přidejte přehled za celý rok.");
+    await page.check(".fb-reply input");
+    await page.fill("#fb-contact","nevkladat@example.org");
+    await page.uncheck(".fb-reply input");
+    assert.equal(await page.locator("#fb-contact").inputValue(),"");
+    const fits=()=>page.evaluate(()=>[document.documentElement,...document.querySelectorAll("dialog.fb,.mb-detail,.mb-list")].every(e=>e.scrollWidth<=e.clientWidth+1));
+    assert.ok(await fits());
+    assert.ok(await page.locator("dialog.fb").evaluate(d=>d.clientHeight<=d.lastElementChild.offsetTop+d.lastElementChild.offsetHeight+3));
+    await page.screenshot({path:join(output,"podnet-"+width+".png")});
+    await page.click(".fb-submit");
+    await page.waitForSelector(".fb-error:visible");
+    assert.equal(await page.inputValue("#fb-text"),"Přidejte přehled za celý rok.");
+    await page.click(".fb-submit");
+    await page.waitForSelector(".fb-done");
+    assert.equal(reports.length,2);
+    assert.deepEqual(reports[0],reports[1]);
+    assert.deepEqual(reports[0],{kind:"idea",topic:"costs",text:"Přidejte přehled za celý rok.",contact:"",website:"",request:reports[0].request});
+    assert.match(reports[0].request,/^[0-9a-f-]{36}$/);
+    await page.click(".fb-done button");
+    canManage=true;
+    await page.click("#refresh");
+    await page.locator("#mailbox span").filter({hasText:"2"}).waitFor();
+    await page.click("#mailbox");
+    await page.waitForSelector("#mb-title");
+    assert.ok(await fits(),"Schránka v šířce "+width);
+    assert.equal(await page.locator(".mb-message").innerText(),original);
+    assert.equal(await page.inputValue("#mb-title"),"");
+    assert.equal(await page.inputValue("#mb-summary"),"");
+    assert.deepEqual(actions,[]);
+    const btn=name=>page.locator("dialog.mb").getByRole("button",{name,exact:true});
+    await btn("Ukázat e-mail").click();
+    await page.locator(".mb-address").filter({hasText:"zkouska@"}).waitFor();
+    await page.locator(".mb-item").nth(1).click();
+    assert.equal(await page.locator(".mb-message b").count(),0);
+    assert.equal(await page.locator(".mb-message").innerText(),alert.message);
+    assert.equal(await page.locator("#mb-title").count(),0);
+    assert.doesNotMatch(await page.locator("dialog.mb").innerText(),/@/);
+    await page.locator(".mb-item").first().click();
+    await page.fill("#mb-title","Roční přehled");
+    await page.fill("#mb-summary","Porovnat výdaje za služby za celý rok.");
+    await page.selectOption("#mb-status","planned");
+    await btn("Zobrazit náhled").click();
+    assert.equal(await btn("Zveřejnit na webu").isEnabled(),false);
+    assert.doesNotMatch(await page.locator(".mb-preview").innerText(),/soukromá|@|domácí/);
+    await page.check(".mb .fb-reply input");
+    await page.screenshot({path:join(output,"schranka-"+width+".png")});
+    await btn("Zveřejnit na webu").click();
+    await page.locator(".mb-note").filter({hasText:"zveřejněno"}).waitFor();
+    assert.deepEqual(actions,[{id:7,revision:1,action:"contact"},{id:7,revision:1,action:"publish",confirmed:true,
+      title:"Roční přehled",summary:"Porovnat výdaje za služby za celý rok.",status:"planned"}]);
+    await page.click('[data-filter="public"]');
+    await btn("Stáhnout z webu").click();
+    assert.equal(actions.length,2);
+    await btn("Stáhnout").click();
+    await page.locator(".mb-note").filter({hasText:"staženo"}).waitFor();
+    assert.equal(visible,false);
+    await btn("Zavřít schránku").click();
+    await page.waitForSelector("dialog.mb",{state:"detached"});
+    canManage=false;
+    await page.click("#refresh");
+    await page.waitForSelector("#mailbox",{state:"hidden"});
+    await ctx.close();
+  }
+  console.log("Ověřen formulář a správa podnětů na syntetických datech v šířkách 1366, 390 a 320 px.");
   // Stejná dočasná instalace, kterou si může spustit zájemce bez klíčů nebo účtů.
   const { startDemo } = await import("./ukazka.mjs");
   const demo = await startDemo();
@@ -582,6 +903,10 @@ try {
         return route.abort();
       });
       await page.goto(demo.url);
+      await page.click("#reportBug");
+      assert.equal(await page.locator(".fb-submit").isEnabled(),false);
+      assert.equal(await page.locator(".fb-visit").isVisible(),false);
+      await page.keyboard.press("Escape");
       // Úvodní kartou je přehled webů, web s výpadkem je nahoře.
       await page.locator("#sites:not([hidden]) #matrix tbody tr.row-fail").waitFor();
       assert.match(await page.locator("#matrix tbody tr").first().innerText(), /obchod\.example\.org/);

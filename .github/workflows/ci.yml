@@ -29,6 +29,12 @@ jobs:
       - run: npm run test:obnova
       - run: npm run test:ui
       - run: npm run test:weby
+      - name: Zkouška webu a schránky
+        if: hashFiles('podnety/rozhrani.mjs') != ''
+        run: |
+          node podnety/rozhrani.mjs
+          npx --no-install wrangler deploy --dry-run -c podnety/wrangler.toml --outdir "$RUNNER_TEMP/schranka"
+          npx --no-install wrangler deploy --dry-run -c web/wrangler.toml --outdir "$RUNNER_TEMP/web"
       - name: Zkouška šablony oprav v Dockeru
         run: |
           directory=opravy

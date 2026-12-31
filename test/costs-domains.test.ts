@@ -4,6 +4,7 @@ import { makeDb } from "./d1-shim";
 import { githubScope, actionsCost, runBilling, railwayCost } from "../src/billing";
 import { bootstrap, expiration, registrable, runDomains } from "../src/domains";
 import { syncRegistry, parseSites } from "../src/registry";
+import { checkSilence } from "../src/silence";
 import { monitoring, syncEnabled } from "../src/health";
 import { activeFindings } from "../src/findings";
 import { disableAccounts } from "../src/accounts";
@@ -63,13 +64,14 @@ it("klíč se použije pouze u služby, mezera v datech nevynuluje částku, po 
     .mockImplementationOnce(() =>
       Response.json(cost, { headers: { "github-authentication-token-expiration": "2026-12-20T08:00:00Z" } }),
     )
+    .mockImplementationOnce(() => Response.json({}, {status: 429}))
     .mockImplementationOnce(() => Response.json({ error: "jen-github" }, { status: 403 }))
     .mockImplementationOnce(() => Response.json(cost, { headers: { link: '<https://example.org>; rel="next"' } }));
   vi.stubGlobal("fetch", request);
   await runBilling(env, now, "github-billing");
   const [raw, opts] = request.mock.calls[0];
   expect(raw).toBe(
-    "https://api.github.com/users/demo/settings/billing/usage/summary?product=Actions&year=2026&month=12",
+    "https://api.github.com/users/demo/settings/billing/usage/summary?year=2026&month=12",
   );
   expect(opts.redirect).toBe("manual");
   expect(opts.headers.authorization).toBe("Bearer jen-github");
@@ -191,6 +193,65 @@ it("sdílí jedno čtení pro více subdomén, vybere HTTPS bez přesměrování
   request.mockImplementation(() => Response.json({}, { status: 503 }));
   await expect(runDomains(db, next)).rejects.toThrow();
   expect(await activeFindings(db)).toHaveLength(2);
+});
+
+it("registr s omezením dotazů neodmítne, a když odmítne, není to porucha ani konec poplachu", async () => {
+  const db = makeDb();
+  const names = Array.from({ length: 10 }, (_, i) => `web${i}.cz`);
+  await syncRegistry(db, parseSites("weby:\n" + names.map((n) => "  - name: " + n).join("\n")), now);
+  let asked = 0,
+    refuse = false;
+  vi.stubGlobal("fetch", async (u: string) => {
+    if (u === bootstrap) return Response.json({ services: [[["cz"], ["https://rdap.nic.cz/"]]] });
+    if (refuse || ++asked > 1) return new Response(null, { status: 503 });
+    const name = u.split("/").at(-1)!;
+    return Response.json({ ...sample(name === "web0.cz" ? 10 : 90), ldhName: name });
+  });
+  const env = { DB: db, DOMAINS_ENABLED: "1" };
+  await db.prepare("INSERT INTO hub_jobs(job,last_run_at,last_ok) VALUES('domains',?,1)").bind(now.toISOString()).run();
+  const tick = async (i: number) => {
+    asked = 0;
+    const at = new Date(now.getTime() + i * 900_000);
+    await runDomains(db, at, i === 0);
+    await checkSilence(db, at);
+    return at;
+  };
+  const first = await tick(0);
+  expect((await monitoring(env, first)).items.find((x) => x.id === "domains")).toMatchObject({
+    state: "partial",
+    action: expect.stringMatching(/^Nemusíš dělat nic.*postupně/),
+  });
+  for (let i = 1; i < 10; i++) await tick(i);
+  expect(await db.prepare("SELECT count(*) n FROM checks_current WHERE check_id='domain.expires' AND state<>'unknown'").first()).toEqual({ n: 10 });
+  const alerts = async () => (await db.prepare("SELECT project_id,check_id FROM alerts WHERE closed_at IS NULL").all()).results;
+  const expiring = [{ project_id: "web0", check_id: "domain.expires" }];
+  expect(await alerts()).toEqual(expiring);
+  // Den odmítání žádný další poplach nepřidá, dlouhodobý výpadek registru už zatajit nesmí.
+  refuse = true;
+  await db.prepare("UPDATE sources SET interval_min=60 WHERE source='hub-domains'").run();
+  for (let i = 10; i < 96; i++) await tick(i);
+  expect(await alerts()).toEqual(expiring);
+  const refused = (await monitoring(env, new Date(now.getTime() + 95 * 900_000))).sources.filter((x) => x.state === "error");
+  expect(refused.length).toBeGreaterThan(0);
+  expect(refused.every((x) => x.action.startsWith("Nemusíš dělat nic"))).toBe(true);
+  for (let i = 96; i < 96 * 9; i++) await tick(i);
+  expect((await alerts()).some((a) => (a as { check_id: string }).check_id === "hub-domains:silent")).toBe(true);
+});
+it("doména odmítnutá jako první počká ve frontě za ostatními bez poplachu", async () => {
+  const db = makeDb();
+  await syncRegistry(db, parseSites("weby:\n" + Array.from({ length: 10 }, (_, i) => `  - name: web${i}.cz`).join("\n")), now);
+  let total = 0;
+  vi.stubGlobal("fetch", async (u: string) => {
+    if (u === bootstrap) return Response.json({ services: [[["cz"], ["https://rdap.nic.cz/"]]] });
+    return ++total === 1 ? new Response(null, { status: 503 }) : Response.json({ ...sample(90), ldhName: u.split("/").at(-1) });
+  });
+  for (let i = 0; i < 24; i++) {
+    const at = new Date(now.getTime() + i * 900_000);
+    await runDomains(db, at, i === 0);
+    await checkSilence(db, at);
+  }
+  expect((await db.prepare("SELECT 1 FROM alerts").all()).results).toEqual([]);
+  expect(await db.prepare("SELECT count(*) n FROM checks_current WHERE check_id='domain.expires' AND state='ok'").first()).toEqual({ n: 10 });
 });
 
 it("API pro metriku vrací jen zvolené dny, při mezeře nevytvoří falešný trend", async () => {

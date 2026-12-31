@@ -56,7 +56,7 @@ it("poslední verze nic neposílá a nečitelný popis nezmění uložený", asy
   for (const [value, code] of [["{", 200], [[{ verze: "x" }], 200], [[next], 500]] as const) {
     remote = value;
     status = code;
-    expect(await checkRelease(env, now)).toContain("další pokus zítra");
+    expect(await checkRelease(env, now)).toContain("další pokus za hodinu");
   }
   expect((await releaseState(env, true)).waiting).toHaveLength(1);
   status = 200;
@@ -66,17 +66,23 @@ it("poslední verze nic neposílá a nečitelný popis nezmění uložený", asy
   expect((await releaseState(env, true)).waiting).toEqual([]);
   expect(send).not.toHaveBeenCalled();
 });
-it("ptá se jednou denně, vlastníkův hub vůbec", async () => {
+it("ptá se každou hodinu, vlastníkův hub vůbec", async () => {
   const asked = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("verze.json")).length;
   await handleScheduled(env, now, null);
-  await handleScheduled(env, new Date(+now + 900_000), null);
+  await handleScheduled(env, new Date(+now + 2_700_000), null);
   expect(asked()).toBe(1);
+  await handleScheduled(env, new Date(+now + 3_599_000), null);
+  expect(asked()).toBe(2);
   await handleScheduled({ ...env, DB: makeDb() }, now);
-  expect(asked()).toBe(1);
+  expect(asked()).toBe(2);
   const release = async (sites: null | "weby:\n  - name: a.cz\n" | undefined, e = env) =>
     ((await (await handleFetch(new Request("https://hub.example.org/v1/monitoring", { headers: { authorization: "Bearer " + env.READ_TOKEN } }), e, sites)).json()) as any).release;
   expect(await release(null, { ...env, COPY_REPO: "nekdo/ops-hub" })).toMatchObject({ install: "button", repo: "nekdo/ops-hub", waiting: [next] });
-  expect(await release(null, { ...env, COPY_REPO: "nekdo/x?y" })).toMatchObject({ repo: null });
+  expect(await release(null, { ...env, COPY_REPO: "nekdo/x?y", COPY_UPDATES: "0" })).toMatchObject({ repo: null, prepared: null });
+  const copy = { ...env, COPY_REPO: "nekdo/ops-hub" };
+  expect(await release(null, copy)).toMatchObject({ prepared: null });
+  expect(await release(null, { ...copy, COPY_UPDATES: "0" })).toMatchObject({ prepared: false });
+  expect(await release(null, { ...copy, COPY_UPDATES: "1" })).toMatchObject({ prepared: true });
   expect(await release("weby:\n  - name: a.cz\n")).toMatchObject({ install: "terminal" });
   expect(await release(undefined)).toBeNull();
 });

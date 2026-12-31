@@ -214,3 +214,19 @@ it.each(["odebrání", "úspěšná zpráva"])("souběh změn při kontrole tich
   expect(await db.prepare("SELECT count(*) n FROM alerts").first()).toEqual({ n: 0 });
   expect(await db.prepare("SELECT count(*) n FROM checks_current WHERE state='fail'").first()).toEqual({ n: 0 });
 });
+
+it("po výpadku inventáře se vrací jen stejný web, vyřazené ID je vyhrazené historii", async () => {
+  const db = makeDb();
+  await syncRegistry(db,site(),at(0));
+  await db.prepare("INSERT INTO push_tokens(project_id,token_sha256,created_at) VALUES('web','otisk',?)").bind(at(0).toISOString()).run();
+  await syncRegistry(db,[],at(1));
+  expect(await db.prepare("SELECT active FROM projects WHERE id='web'").first()).toEqual({active:0});
+  await expect(syncRegistry(db, site("example.net"), at(2))).rejects.toThrow("jinému webu");
+  await expect(syncRegistry(db, [{ ...site()[0],repo:"odlisny" }], at(3))).rejects.toThrow("jinému webu");
+  await syncRegistry(db,site(),at(4));
+  expect(await db.prepare("SELECT token_sha256 FROM push_tokens").first()).toEqual({token_sha256:"otisk"});
+  await db.prepare("INSERT INTO retired_projects(project_id,retired_at) VALUES('web',?)").bind(at(5).toISOString()).run();
+  await expect(syncRegistry(db,site(),at(6))).rejects.toThrow("vyřazené ID");
+  expect(await db.prepare("SELECT 1 FROM push_tokens").first()).toBeNull();
+  expect(await db.prepare("SELECT active FROM projects WHERE id='web'").first()).toEqual({active:0});
+});

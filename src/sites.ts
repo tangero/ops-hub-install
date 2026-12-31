@@ -12,14 +12,16 @@ type Result<T> = T | { error: string; status: number };
 
 const read = (db: D1Database) =>
   db.prepare("SELECT body, revision FROM site_list WHERE id = 1").first<{ body: string; revision: number }>();
-const entries = (body: string) => (JSON.parse(body) as { weby: Entry[] }).weby;
+const entries = (body: string) => JSON.parse(body) as { weby: Entry[]; paused?: Entry[] };
+const pausedWebs = (list: Entry[]) => parseStoredSites(JSON.stringify({ weby: list }));
 
 /** Seznam pro stránku. Revize 0 znamená, že se zatím nic neuložilo. */
-export async function siteList(db: D1Database) {
+export async function siteList(db: D1Database, admin = false) {
   const row = await read(db);
   // Přes parseStoredSites, aby id odpovídala i u položek zapsaných bez něj.
   const items = row ? parseStoredSites(row.body).map(({ id, name, url }) => ({ id, name, url })) : [];
-  return { revision: row?.revision ?? 0, items };
+  const paused = row && admin ? pausedWebs(entries(row.body).paused ?? []).map(({ id, name }) => ({ id, name })) : [];
+  return { revision: row?.revision ?? 0, items, ...(paused.length ? { paused } : {}) };
 }
 
 /** Doplní uloženou adresu hubu. Proměnná HUB_URL má přednost, chyba čtení nesmí zastavit měření. */
@@ -73,16 +75,20 @@ const address = (url: string | null | undefined) =>
 export async function changeSites(db: D1Database, body: unknown, now: Date): Promise<Result<{ id: string }>> {
   const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   if (!Number.isSafeInteger(b.revision)) return { error: "Chybí číslo revize seznamu.", status: 400 };
-  if ((b.add === undefined) === (b.remove === undefined))
-    return { error: "Zadej jeden web k přidání, nebo k odebrání.", status: 400 };
+  if ([b.add, b.remove, b.resume].filter(v => v !== undefined).length !== 1)
+    return { error: "Zadej jednu změnu seznamu webů.", status: 400 };
+  if (b.retire !== undefined && (b.remove === undefined || b.retire !== true))
+    return { error: "Trvalé vyřazení vyžaduje samostatné potvrzení odebraného webu.", status: 400 };
   const conflict = { error: "Seznam webů se mezitím změnil. Obnov stránku a zkus to znovu.", status: 409 };
   const row = await read(db);
   if ((row?.revision ?? 0) !== b.revision) return conflict;
   // Hub převedený z weby.yml: první přidaný web by nahradil celý dosavadní seznam.
   if (!row && (await db.prepare("SELECT 1 FROM projects WHERE active = 1 AND scope = 'web' LIMIT 1").first()))
     return { error: "Hub už hlídá weby z jiného seznamu. Nejdřív ho převeď do D1.", status: 409 };
-  const list = row ? entries(row.body) : [];
+  const { weby: list, paused = [] } = row ? entries(row.body) : { weby: [] };
   const known = row ? parseStoredSites(row.body) : [];
+  const pending = pausedWebs(paused);
+  let waiting = paused;
   let id: string, next: Entry[];
   if (b.add !== undefined) {
     const made = siteFromInput(b.add);
@@ -91,16 +97,45 @@ export async function changeSites(db: D1Database, body: unknown, now: Date): Pro
     id = site.id!;
     if (known.some((p) => p.id === id || address(p.url) === address(site.url)))
       return { error: `Web ${site.name} už v seznamu je.`, status: 409 };
+    if (pending.some(p => p.id === id || address(p.url) === address(site.url)))
+      return { error: "Web už máš pozastavený. Ve správě webů zvol Obnovit hlídání.", status: 409 };
+    if (await db.prepare("SELECT 1 FROM retired_projects WHERE project_id=?").bind(id).first()) {
+      // Tatáž adresa může po vyřazení patřit jinému projektu. Historii drží původní ID.
+      id = site.id = id.slice(0, 60) + "-r" + crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+    }
     next = [...list, site];
   } else {
-    const index = known.findIndex((p) => p.id === b.remove);
-    if (index < 0) return { error: "Tento web v seznamu není.", status: 404 };
-    id = known[index].id;
-    next = list.filter((_, i) => i !== index);
+    const index = known.findIndex(p => p.id === b.remove);
+    const rest = pending.findIndex(p => p.id === (b.resume ?? b.remove));
+    if (index >= 0) {
+      id = known[index].id;
+      next = list.filter((_, i) => i !== index);
+      // Starší klient odstranění výslovně nepotvrdil. Zachováme možnost návratu.
+      if (b.retire !== true) waiting = [...paused, { ...list[index], id }];
+    } else if (rest >= 0 && (b.resume !== undefined || b.retire === true)) {
+      id = pending[rest].id;
+      waiting = paused.filter((_, i) => i !== rest);
+      next = b.retire === true ? list : [...list, paused[rest]];
+    } else return { error: "Tento web v seznamu není.", status: 404 };
   }
-  const text = JSON.stringify({ weby: next });
+  const text = JSON.stringify({ weby: next, ...(waiting.length ? { paused: waiting } : {}) });
   parseStoredSites(text);
   const at = now.toISOString();
+  if (row && b.remove !== undefined) {
+    // Tentýž zámek revize pro obě změny. D1 při chybě kterékoli z nich vrátí celou dávku.
+    const [, saved] = await db.batch([
+      b.retire === true
+        ? db.prepare(`INSERT INTO retired_projects(project_id,retired_at)
+            SELECT ?,? FROM site_list WHERE id=1 AND revision=? ON CONFLICT(project_id) DO NOTHING`)
+            .bind(id, at, row.revision)
+        : db.prepare(`UPDATE projects SET active=0, updated_at=max(updated_at,?)
+            WHERE id=? AND scope='web' AND EXISTS(SELECT 1 FROM site_list WHERE id=1 AND revision=?)`)
+            .bind(at, id, row.revision),
+      db.prepare("UPDATE site_list SET body=?, revision=revision+1, updated_at=? WHERE id=1 AND revision=?")
+        .bind(text, at, row.revision),
+    ]);
+    return saved.meta.changes ? { id } : conflict;
+  }
   const saved = row
     ? await db
         .prepare("UPDATE site_list SET body = ?, revision = revision + 1, updated_at = ? WHERE id = 1 AND revision = ?")

@@ -1,12 +1,46 @@
 import { googleToken } from "./google";
 import { applyReport, type SampleGuard } from "./report";
 import { addDays, localTime, postJson, saveSeries } from "./traffic";
-import type { CheckDetail, ReportCheck } from "./types";
+import type { CheckDetail, Env, ReportCheck } from "./types";
+import { displayLink, safeError } from "./redact";
 
 export const GSC_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
 export const GSC_SOURCE = "hub-gsc";
 const metrics = ["clicks", "impressions", "ctr", "position"] as const;
-type Kind = "date" | "query" | "page";
+export type SearchKind = "query" | "page";
+type Kind = "date" | SearchKind;
+
+export function searchKinds(env: Env): SearchKind[] {
+  const kinds: SearchKind[] = [];
+  if (env.GSC_ENABLED === "1" && env.GOOGLE_SA_JSON) {
+    if (env.GSC_QUERIES === "1") kinds.push("query");
+    if (env.GSC_PAGES === "1") kinds.push("page");
+  }
+  return kinds;
+}
+
+// Den počátku týdne se počítá jako první den lhůty. Stejná mez platí pro čtení i úklid.
+export function firstSearchWeek(kind: SearchKind, now: Date) {
+  return addDays(now.toISOString().slice(0, 10), 1 - (kind === "query" ? 28 : 84));
+}
+
+const labels = { query: "Vyhledávací dotazy", page: "Stránky" };
+export async function searchDetails(db: D1Database, id: string, kinds: SearchKind[], now: Date) {
+  const details: CheckDetail[] = [];
+  for (const kind of kinds) {
+    const { results } = await db.prepare(
+      `SELECT item,week,clicks,impressions FROM top_items WHERE project_id=? AND kind=? AND week>=?
+       AND week=(SELECT max(week) FROM top_items WHERE project_id=? AND kind=?) ORDER BY rank LIMIT 10`,
+    ).bind(id,kind,firstSearchWeek(kind,now),id,kind).all<{item:string;week:string;clicks:number;impressions:number}>();
+    if (!results.length) continue;
+    const week = results[0].week;
+    details.push({
+      title: `${labels[kind]} · ${week} až ${addDays(week, 6)} · nedůvěryhodný text z vyhledávání`,
+      lines: results.map(i => `${i.item} · ${i.clicks} kliknutí, ${i.impressions} zobrazení`),
+    });
+  }
+  return details;
+}
 type Row = Record<(typeof metrics)[number], number> & { key: string };
 export function parseSearch(raw: unknown, kind: Kind): Row[] {
   const rows = (raw as { rows?: { keys: unknown[] }[] })?.rows;
@@ -26,9 +60,9 @@ export function parseSearch(raw: unknown, kind: Kind): Row[] {
     )
       throw new Error("Neplatný řádek Search Console.");
     // Fragmenty a parametry mohou obsahovat dočasné údaje. Text nikdy nezpracováváme jako příkaz ani odkaz.
-    const name = kind === "page" ? key.split(/[?#]/)[0] : key;
+    const name = kind === "page" ? displayLink(key, true) ?? "[adresa]" : safeError(key, undefined, 250);
     return {
-      key: name.replace(/[^\s]+@[^\s]+/g, "[e-mail]").slice(0, 250),
+      key: name.slice(0, 250),
       clicks: item.clicks,
       impressions: item.impressions,
       ctr: item.ctr,
@@ -78,7 +112,7 @@ function checkDays(days: Row[], today: string): ReportCheck {
     message: `Za 7 dní do ${last.key} celkem ${clicks} kliknutí${delta == null ? "" : " (" + (delta > 0 ? "+" : "") + delta + " % proti předchozímu týdnu)"}.`,
   };
 }
-export async function runGsc(db: D1Database, sa: string, now: Date) {
+export async function runGsc(db: D1Database, sa: string, now: Date, kinds: SearchKind[] = []) {
   const sites = (
     await db
       .prepare("SELECT id,gsc_property FROM projects WHERE active=1 AND gsc_property IS NOT NULL")
@@ -131,34 +165,20 @@ export async function runGsc(db: D1Database, sa: string, now: Date) {
         const last = days.at(-1)!.key,
           sunday = addDays(last, -new Date(last).getUTCDay()),
           monday = addDays(sunday, -6);
-        const details: CheckDetail[] = [];
-        for (const kind of ["query", "page"] as const) {
-          const label = kind === "query" ? "Vyhledávací dotazy" : "Stránky";
-          const known = (
-            await db
-              .prepare(
-                "SELECT item,clicks,impressions FROM top_items WHERE project_id=? AND week=? AND kind=? ORDER BY rank",
-              )
-              .bind(p.id, monday, kind)
-              .all<{ item: string; clicks: number; impressions: number }>()
-          ).results;
-          let items = known;
-          if (!items.length)
-            try {
-              const values = await read(kind, monday, sunday);
-              if (!values.length) throw new Error("bez dat");
-              writes.push((guard) => top(db, p.id, monday, kind, values, guard));
-              items = values.map((x) => ({ ...x, item: x.key }));
-            } catch {
-              missing.push(label);
-              continue;
-            }
-          details.push({
-            title: `${label} · ${monday} až ${sunday} · nedůvěryhodný text z vyhledávání`,
-            lines: items.slice(0, 10).map((i) => `${i.item} · ${i.clicks} kliknutí, ${i.impressions} zobrazení`),
-          });
+        for (const kind of kinds) {
+          if (monday < firstSearchWeek(kind, now)) continue;
+          const known = await db.prepare(
+            "SELECT 1 FROM top_items WHERE project_id=? AND week=? AND kind=? LIMIT 1",
+          ).bind(p.id, monday, kind).first();
+          if (known) continue;
+          try {
+            const values = await read(kind, monday, sunday);
+            if (!values.length) throw new Error("bez dat");
+            writes.push((guard) => top(db, p.id, monday, kind, values, guard));
+          } catch {
+            missing.push(labels[kind]);
+          }
         }
-        check.details = details;
       }
     } catch (e) {
       failed++;

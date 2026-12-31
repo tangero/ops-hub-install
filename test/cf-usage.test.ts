@@ -159,10 +159,16 @@ it("čte sedm datových sad, rozezná ztrátu zpráv, skenování řádků, chyb
     "cf.cost": "warn",
   });
   expect(await db.prepare("SELECT amount,period,projected FROM costs").first()).toMatchObject({
-    amount: 4.06,
+    amount: 4.059,
     period: "2026-12",
-    projected: 15.16,
+    projected: 15.159,
   });
+  const tiny = { ...config, monthlyBase: 0, meters: { requests: { perMillion: 0.1 } } };
+  const smallDb = makeDb();
+  await syncRegistry(smallDb, parseSites("weby:\n  - {name: demo.example.org, id: demo}"), now(0));
+  await runUsage({ ...env, DB: smallDb, CF_CONFIG: JSON.stringify(tiny) }, now(0));
+  expect(await smallDb.prepare("SELECT amount, json_extract(detail,'$.items[0].amount') AS item FROM costs").first())
+    .toEqual({amount:0.00006, item:0.00006});
   expect(
     (await db.prepare("SELECT message FROM checks_current WHERE check_id=?").bind(key).first<{ message: string }>())
       ?.message,

@@ -24,15 +24,39 @@ export interface Entry {
   files: string[];
   numbers: number[];
   url: string;
+  /** Čekáme na opravu, rozhodnutí z hlídače. Neplatné nebo prošlé se zahodí a nález zůstane vidět. */
+  waiting?: { reason: string; until: string };
 }
+/** Hlášení, které člověk na GitHubu uzavřel jako posouzené. */
+interface Dismissed {
+  number: number;
+  reason: string;
+  comment: string;
+}
+// „Pracuje se na tom“ ani „není čas“ nejsou posouzení, takový nález dál čeká na ověření.
+const JUDGED: Record<string, string> = {
+  not_used: "zranitelný kód se nepoužívá",
+  inaccurate: "hlášení se projektu netýká",
+  tolerable_risk: "riziko je přijaté",
+};
 export interface SecurityIndex {
   started: string;
   revision: string | null;
   entries: Entry[];
   fixed: number[];
+  dismissed: Dismissed[];
 }
 
-function readEntry(v: unknown): Entry | null {
+function readWaiting(v: unknown, generated: string) {
+  if (!object(v) || v.ready !== false || typeof v.until !== "string" || !/^\d{4}-\d\d-\d\d$/.test(v.until)) return null;
+  const until = Date.parse(v.until);
+  const reason = text(v.reason).trim();
+  return reason && until > Date.parse(generated) && until <= Date.parse(generated) + 366 * 86400_000
+    ? { reason, until: v.until }
+    : null;
+}
+
+function readEntry(v: unknown, generated: string): Entry | null {
   if (
     !object(v) ||
     typeof v.package !== "string" ||
@@ -52,6 +76,7 @@ function readEntry(v: unknown): Entry | null {
   const group = text(v.group, 32);
   const review =
     ["posoudit", "neovereno", "vetsi"].includes(group) || (!group && ["critical", "high"].includes(String(v.severity)));
+  const waiting = readWaiting(v.waiting, generated);
   const priority = v.verdict === "hned" ? "fail" : v.verdict === "do týdne" ? "warn" : review ? "review" : "watch";
   return {
     package: v.package,
@@ -67,6 +92,7 @@ function readEntry(v: unknown): Entry | null {
     files: v.files.sort(),
     numbers: v.numbers.sort((a, b) => a - b),
     url: `https://github.com/advisories/${v.ghsa}`,
+    ...(waiting ? { waiting } : {}),
   };
 }
 
@@ -83,7 +109,7 @@ export function parseIndex(v: unknown, repo: Raw, generated: string): SecurityIn
     Date.parse(generated) - Date.parse(started) > 6 * 3600_000
   )
     return null;
-  const entries = v.entries.map(readEntry).filter((x): x is Entry => x !== null);
+  const entries = v.entries.map((e) => readEntry(e, generated)).filter((x): x is Entry => x !== null);
   const seen = new Set(entries.map((e) => JSON.stringify([e.package, e.ghsa])));
   const ids = entries.flatMap((e) => e.numbers);
   if (
@@ -96,6 +122,9 @@ export function parseIndex(v: unknown, repo: Raw, generated: string): SecurityIn
   return {
     entries,
     fixed: v.fixed,
+    dismissed: (Array.isArray(v.dismissed) ? v.dismissed : [])
+      .filter((d): d is Raw => object(d) && numbers([d.number]) && !ids.includes(d.number as number))
+      .map((d) => ({ number: d.number as number, reason: text(d.reason, 32), comment: text(d.comment) })),
     started,
     revision: typeof v.revision === "string" && REVISION.test(v.revision) ? v.revision : null,
   };
@@ -116,8 +145,15 @@ interface Old {
   deployed_at: string | null;
   phase: string;
   impact: string;
+  revision: number;
 }
-type Evidence = Entry & { repo: string; revision: string | null; tracked?: number[] };
+type Evidence = Entry & {
+  repo: string;
+  revision: string | null;
+  tracked?: number[];
+  /** Čekání zapsané už při vzniku nálezu. Použije se v další kontrole, pokud mezitím nerozhodl člověk v hubu. */
+  offered?: Entry["waiting"];
+};
 // Čísla potvrzujeme za celou dobu od otevření problému. Ve výpisu otevřených
 // hlášení se ručně uzavřený výskyt už nemusí nikdy objevit.
 const trackedNumbers = (e: Evidence) => (e.tracked?.length ? e.tracked : e.numbers);
@@ -200,7 +236,9 @@ export async function reconciliation(
       !previous || returned
         ? e.numbers
         : [...new Set([...trackedNumbers(previous), ...e.numbers])].sort((a, b) => a - b);
-    const evidence = JSON.stringify({ ...e, revision: index.revision, repo, tracked });
+    // Nový nález se jednou ukáže, čekání se na něj použije až v další kontrole.
+    const { waiting: offered, ...unseen } = e;
+    const evidence = JSON.stringify({ ...(previous ? e : { ...unseen, offered }), revision: index.revision, repo, tracked });
     if (!r || !previous) {
       // Drobnosti zůstávají v souhrnném počtu. Dříve důležitou položku při snížení závažnosti nezahodíme.
       if (e.priority !== "watch")
@@ -217,7 +255,29 @@ export async function reconciliation(
     const worse =
       priority[e.priority] > priority[r.severity] ||
       seriousness[e.severity as keyof typeof seriousness] > seriousness[previous.severity as keyof typeof seriousness];
-    const reset = returned || worse || context !== r.context;
+    // Každé rozhodnutí se použije jednou. Když nález mezitím probudí změna, stejný zápis ho znovu neuspí.
+    const wait = e.waiting;
+    const decided = JSON.stringify(wait) !== JSON.stringify(previous.waiting);
+    const released = decided && !wait && r.phase === "deferred";
+    // Nový výskyt, návrat ani jiná verze v rozhodnutí být nemusely, takový nález zůstane vidět.
+    const same = !worse && !returned && context === r.context;
+    const answered =
+      JSON.stringify(wait) === JSON.stringify(previous.offered) &&
+      (r.impact !== "unknown" || !["new", "review", "returned"].includes(r.phase));
+    if (wait && decided && same && !answered && !["prepared", "deployed"].includes(r.phase)) {
+      out.push(
+        db
+          .prepare(
+            `UPDATE findings SET severity=?,context=?,evidence=?,last_seen=?,updated_at=?,event='deferred',phase='deferred',
+      note=?,revisit_at=?,revisit_reason='Vyjde oprava, změní se výskyty nebo stoupne závažnost',impact='unknown',
+      citation=NULL,citation_sha=NULL,rationale=NULL,proposal=NULL,archived_at=NULL,closed_at=NULL,gap_since=NULL,
+      actor='hub',revision=revision+1,title=? WHERE id=? AND last_seen<? AND revision=? AND ${guard}`,
+          )
+          .bind(e.priority, context, evidence, at, at, wait.reason, wait.until + "T00:00:00.000Z", `${e.package} · ${e.ghsa}`, r.id, at, r.revision, ...scope),
+      );
+      continue;
+    }
+    const reset = returned || worse || released || context !== r.context;
     const newCommit = previous.revision !== index.revision;
     const retry =
       r.phase === "deployed" && r.deployed_sha === index.revision && !!r.deployed_at && r.deployed_at < index.started;
@@ -294,20 +354,47 @@ export async function reconciliation(
         .bind(at, JSON.stringify(refresh), at, ...scope),
     );
   const fixed = new Set(index.fixed);
+  const dismissed = new Map(index.dismissed.filter((d) => JUDGED[d.reason]).map((d) => [d.number, d]));
   let unconfirmed = 0;
   for (const r of old.values()) {
     if (r.closed_at || r.archived_at) continue;
     const evidence = JSON.parse(r.evidence) as Evidence;
     const tracked = trackedNumbers(evidence);
-    const verified =
+    const running =
       evidence.repo === repo &&
       r.phase === "deployed" &&
       r.deployed_at &&
       r.deployed_at < index.started &&
       index.revision &&
-      index.revision === r.deployed_sha &&
-      tracked.length &&
-      tracked.every((n) => fixed.has(n));
+      index.revision === r.deployed_sha;
+    const verified = running && tracked.length && tracked.every((n) => fixed.has(n));
+    // Posouzení člověka na GitHubu nález ukončí, zprávu o opravě ale nepošle. Po znovuotevření se vrátí jako nový.
+    // Opravené výskyty vedle posouzených pořád potřebují doklad, že oprava běží v nasazené verzi.
+    const judged = tracked.flatMap((n) => dismissed.get(n) ?? []);
+    if (
+      judged.length &&
+      evidence.repo === repo &&
+      tracked.every((n) => dismissed.has(n) || (running && fixed.has(n)))
+    ) {
+      out.push(
+        db
+          .prepare(
+            `UPDATE findings SET closed_at=?,updated_at=?,event='dismissed',actor='hub',note=?,impact=?,rationale=?,
+      citation=NULL,citation_sha=NULL,proposal=NULL,gap_since=NULL,revisit_at=NULL,revisit_reason=NULL,revision=revision+1
+      WHERE id=? AND closed_at IS NULL AND ${guard}`,
+          )
+          .bind(
+            at,
+            at,
+            `Na GitHubu uzavřeno: ${[...new Set(judged.map((d) => JUDGED[d.reason]))].join(", ")}`,
+            judged.some((d) => d.reason === "tolerable_risk") ? "affected" : "unaffected",
+            [...new Set(judged.map((d) => d.comment).filter(Boolean))].join("\n") || null,
+            r.id,
+            ...scope,
+          ),
+      );
+      continue;
+    }
     if (!verified) unconfirmed++;
     if (verified)
       out.push(

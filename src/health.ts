@@ -1,3 +1,4 @@
+import { REFUSED } from "./domains";
 import { definitionScope, changeDefinitionScope } from "./definition-scope";
 import { readJson } from "./http";
 import { account } from "./accounts";
@@ -139,9 +140,21 @@ export function configurations(e: Env): Record<string, Setup> {
       10080,
     ],
     "github-billing": [
-      "Výdaje za GitHub Actions",
+      "Výdaje za GitHub",
       !!e.GITHUB_BILLING_TOKEN,
       "Ověř uživatelský účet, případně organizaci a oprávnění pro čtení vyúčtování.",
+      1440,
+    ],
+    "cloudflare-billing": [
+      "Výdaje za Cloudflare",
+      !!e.CF_BILLING_TOKEN,
+      "Ověř ID účtu, oprávnění Billing Read a dostupnost rozhraní pro čtení cen na účtu Cloudflare.",
+      1440,
+    ],
+    "vercel-billing": [
+      "Výdaje za Vercel",
+      !!e.VERCEL_BILLING_TOKEN,
+      "Ověř ID týmu Vercel, jeho tarif a právo číst vyúčtování týmu.",
       1440,
     ],
     "railway-usage": [
@@ -204,6 +217,13 @@ const EXTRAS: Record<string, RegExp> = {
 };
 /** Co má uživatel udělat. Obecný návod ke službě platí, jen když se ho problém může týkat. */
 function advice(s: Source, state: string, general: string, now: number) {
+  if (state === "waiting" && (s.source === "hub-vercel-billing" || s.source === "hub-cloudflare-billing"))
+    return "Nemusíš dělat nic, čekáme na první položky za tento měsíc.";
+  if (s.source === "hub-cloudflare-billing" &&
+      (state === "partial" || (state === "error" && s.last_error?.includes("jen položky bez účtu"))))
+    return "Porovnej údaje s výpisem Cloudflare. Do částky patří jen položky daného účtu v USD.";
+  if (s.source === "hub-github-billing" && state === "partial")
+    return "Zkontroluj výpis produktů GitHubu. Hub dál hlídá rozpočet Actions.";
   if (state === "partial" && s.missing && EXTRAS[s.source]?.test(s.missing)) {
     const since = s.last_complete_at ?? s.first_attempt_at;
     return since && now - Date.parse(since) > 2 * day
@@ -213,6 +233,8 @@ function advice(s: Source, state: string, general: string, now: number) {
   // Prázdná odpověď služby: měření funguje, jen web ještě nemá žádné návštěvy.
   if (state === "partial" && s.missing === "traffic.visits")
     return "Služba odpovídá, ale zatím nevrátila žádné návštěvy. U nového webu je to v pořádku. Pokud už návštěvy mít má, ověř, že je na něm měřicí kód a že sedí číslo webu.";
+  if (state === "error" && s.source === "hub-domains" && s.last_error?.startsWith(REFUSED) && s.failures < 5)
+    return "Nemusíš dělat nic, hub to zkusí znovu sám. Kdyby to trvalo několik dní, ověř datum u registrátora.";
   if (state === "waiting") return "Nemusíš dělat nic, hub čeká na první měření.";
   return general;
 }
@@ -254,6 +276,8 @@ export async function monitoring(env: Env, now = new Date()) {
     gsc: env.GSC_ENABLED === "1" && !env.GOOGLE_SA_JSON,
     cloudflare: !!env.CF_USAGE_TOKEN !== !!(env.CF_CONFIG || env.CF_TOKEN),
     "github-billing": !!env.GITHUB_BILLING_ACCOUNT !== !!env.GITHUB_BILLING_TOKEN,
+    "cloudflare-billing": !!env.CF_BILLING_ACCOUNT !== !!env.CF_BILLING_TOKEN,
+    "vercel-billing": !!env.VERCEL_BILLING_TEAM !== !!env.VERCEL_BILLING_TOKEN,
     "railway-usage": !!env.RAILWAY_WORKSPACE !== !!env.RAILWAY_VIEW_TOKEN,
     digest: !!(env.RESEND_API_KEY || env.ALERT_EMAIL_FROM || env.ALERT_EMAIL_TO) && !canEmail(env),
     notify: !!env.TELEGRAM_BOT_TOKEN !== !!env.TELEGRAM_CHAT_ID,
@@ -261,6 +285,8 @@ export async function monitoring(env: Env, now = new Date()) {
   const bySite = sources.map((s) => {
     const config = s.source.startsWith("hub-") ? configs[s.source.slice(4)] : undefined;
     const last = s.last_sample_at ?? s.last_seen_at ?? s.registered_at;
+    const waitingForPrices = (s.source === "hub-vercel-billing" || s.source === "hub-cloudflare-billing") &&
+      s.last_sample_at !== s.last_ok_at;
     const state =
       config && !config[1]
         ? "off"
@@ -272,7 +298,7 @@ export async function monitoring(env: Env, now = new Date()) {
               ? "error"
               : s.missing
                 ? "partial"
-                : s.last_ok_at
+                : s.last_ok_at && !waitingForPrices
                   ? "ok"
                   : "waiting";
     const general = config?.[2] ?? "Zkontroluj plánovač a odesílání zpráv z webu.";
@@ -288,7 +314,7 @@ export async function monitoring(env: Env, now = new Date()) {
     ai: "url",
     domains: "url",
   };
-  const items = Object.entries(configs).map(([id, [label, enabled, action, interval]]) => {
+  const items = Object.entries(configs).map(([id, [label, enabled, defaultAction, interval]]) => {
     const j = jobs.get(id);
     const expires = enabled ? (keys.get(id) ?? null) : null;
     const key_state = !expires
@@ -311,11 +337,13 @@ export async function monitoring(env: Env, now = new Date()) {
           .map((p) => String(p.name))
       : [];
     // Konkrétní weby a důvody. Bez nich by řádek hlásil problém, který nejde dohledat.
+    const waitingForPrices = (id === "vercel-billing" || id === "cloudflare-billing") &&
+      matches.length > 0 && matches.every((s) => s.state === "waiting");
     const gaps = matches
-      .filter((s) => !["ok", "off"].includes(s.state))
+      .filter((s) => !waitingForPrices && !["ok", "off"].includes(s.state))
       .map((s) => ({ name: s.name, state: s.state, reason: s.last_error || (s.missing === "traffic.visits" ? "zatím žádné návštěvy" : s.missing) || null, action: s.action }));
-    const expectsData = !!target || ["github-billing", "railway-usage", "ambersight"].includes(id);
-    const incomplete = matches.filter((s) => s.state !== "ok").length;
+    const expectsData = !!target || ["github-billing", "vercel-billing", "cloudflare-billing", "railway-usage", "ambersight"].includes(id);
+    const incomplete = waitingForPrices ? 0 : matches.filter((s) => s.state !== "ok").length;
     // Úspěch úlohy neprokazuje čtení všech webů. Zpoždění jednoho zdroje zůstane vidět,
     // i když se úloha naposledy spustila včas a ve službě končí platnost klíče.
     const state = () => {
@@ -331,6 +359,7 @@ export async function monitoring(env: Env, now = new Date()) {
       if (key_state === "expired") return key_state;
       if (incomplete || (absent.length && id !== "ai")) return "partial";
       if (key_state) return key_state;
+      if (waitingForPrices) return "waiting";
       return !matches.length && expectsData ? "empty" : "ok";
     };
     const first = matches.filter((s) => s.first_attempt_at && s.first_attempt_at === j?.first_attempt_at);
@@ -346,11 +375,16 @@ export async function monitoring(env: Env, now = new Date()) {
       .flatMap((s) => (s.last_ok_at ? [s.last_ok_at] : []))
       .sort()
       .at(-1);
+    const action = id.endsWith("-billing") && matches.length === 1 && state() === matches[0].state
+      ? matches[0].action : defaultAction;
     return {
       id,
       label,
       state: state(),
-      action,
+      action:
+        id === "domains" && j?.last_ok && absent.length && !gaps.some((g) => g.state === "error")
+          ? "Nemusíš dělat nic. Hub se registru ptá postupně, aby ho neodmítl, první ověření všech domén může trvat několik hodin."
+          : action,
       first_attempt_at: j?.first_attempt_at,
       first_result,
       last_attempt_at: j?.last_run_at,
@@ -360,7 +394,7 @@ export async function monitoring(env: Env, now = new Date()) {
       key_state,
       message: setup[id] ? "Chybí část nastavení. " + action : enabled ? j?.last_message : null,
       missing: enabled ? absent : [],
-      measured: matches.length,
+      measured: waitingForPrices ? 0 : matches.length,
       partial: incomplete,
       gaps: enabled ? gaps : [],
     };

@@ -5,7 +5,10 @@
   "cloudflare": {
     "bindings": {
       "CF_TOKEN": {
-        "description": "Klíč, kterým hub **jen čte** údaje z tvého účtu Cloudflare. [Vytvoř ho tady](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub), oprávnění jsou předvyplněná: zvol **Continue to summary**, pak **Create Token** a hodnotu vlož sem. **Ulož si ji**, při prvním otevření hubu s ní potvrdíš, že ti patří."
+        "description": "Klíč, kterým hub **jen čte** údaje z tvého účtu Cloudflare. [Vytvoř ho tady](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub), oprávnění jsou předvyplněná: zvol **Continue to summary**, pak **Create Token** a hodnotu vlož sem. K přihlášení do hubu tento klíč nepotřebuješ."
+      },
+      "SETUP_CODE": {
+        "description": "Jednorázový kód pro první přihlášení. Ve správci hesel vygeneruj 40 náhodných písmen a číslic, ulož si je a vlož sem. Do 30 minut od nasazení otevři svůj hub, zadej kód a potvrď passkey. Pak SETUP_CODE ve Workeru odstraň."
       }
     }
   },
@@ -45,5 +48,10 @@
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.4"
+    }
   }
 }

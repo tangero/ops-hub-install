@@ -1,5 +1,35 @@
 [
   {
+    "verze": "2026.12.31",
+    "nazev": "Podněty přímo v hubu, náklady a bezpečné přihlášení",
+    "novinky": [
+      "Ikona brouka otevře formulář přímo v hubu. E-mail a původní zpráva zůstávají soukromé. Na webu se objeví jen schválené shrnutí. Bezpečnostní hlášení zůstane soukromé celé.",
+      "V horním pruhu uvidíš náklady Cloudflare, Vercelu a GitHubu s odhadem na celý měsíc. U GitHubu rozlišíš hrubou částku, slevy a částku k účtování.",
+      "První passkey po instalaci tlačítkem přidáš pomocí jednorázového kódu. Ztracené zařízení můžeš nahradit přes vlastní účet Cloudflare.",
+      "Ve Správě webů můžeš měření pozastavit a obnovit. Při trvalém odebrání hub odvolá klíč webu a oddělí jeho historii.",
+      "U pravidelného hlášení označíš povinná měření. Hub tě upozorní, když některé přestane chodit, i když ostatní výsledky dál přicházejí.",
+      "Ranní e-mail může obsahovat jen počty a odkaz. Při poruše se dozvíš česky, co se stalo a co udělat. Externí dohled umí rozlišit chybu služby od zastavení hubu.",
+      "Kontrola nové verze probíhá každou hodinu. Po instalaci ti hub ukáže, jak zapnout přípravu aktualizací.",
+      "Při obnově starší databáze můžeš zachovat odebrání přístupů, pauzy webů i výmazy podkladů."
+    ],
+    "opravy": [
+      "Hub zakryje další podoby přístupových údajů a z příchozího odkazu ukládá jen adresu serveru. Po uplynutí lhůty smaže osobní podklady uzavřených rozhodnutí i z historie.",
+      "Po pozastavení webu se jeho detail a upozornění přestanou zobrazovat i při přímém otevření odkazu.",
+      "Prázdná odpověď s kódem 200 už neprojde jako funkční web. Hlídání konce domén rozloží dotazy tak, aby je registr neodmítal.",
+      "U zaplacené domény dočasně ztlumíš připomínky. Hlášení posouzené a uzavřené na GitHubu se v přehledu ani v e-mailu nevrací.",
+      "E-mail uvede důvod a termín pro každý web ve společném úkolu. Odložené věci a trvalý stav robotů shrne jedním řádkem.",
+      "Náklady Cloudflare se načtou i účtům bez přístupu k novějšímu výpisu. Při měsíční uzávěrce prázdný výpis GitHubu nesmaže dříve zjištěnou útratu za Actions.",
+      "Dohled upozorní na neověřené zdroje i první den měsíce. Při prázdném výpisu Vercelu hub omezí opakované stahování.",
+      "Návrh aktualizace na GitHubu už nehlásí chybu zkušebního sestavení."
+    ],
+    "udelej": [
+      "Před aktualizací odstraň z adres parametry a kotvy. Staré žebříčky Search Console se smažou. Pro nové dotazy zapni GSC_QUERIES a pro stránky GSC_PAGES.",
+      "Stávající passkey dál fungují. Při nové instalaci vlož do SETUP_CODE samostatný kód ze správce hesel. Po přihlášení ho z nastavení Workeru odstraň.",
+      "MCP ve výchozím nastavení vrací stav aktivních webů. Pro další nástroje nastav MCP_SCOPES. Výběr webů a účtů omezíš přes MCP_PROJECTS.",
+      "Účty připojíš podle části Náklady na služby v návodu. Pokud už měříš GitHub Actions, uvidíš i další vykázané produkty. Rozpočet dál platí jen pro Actions."
+    ]
+  },
+  {
     "verze": "2026.12.30.2",
     "nazev": "Srozumitelné Měření a kontrola nové verze hned",
     "novinky": [

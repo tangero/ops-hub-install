@@ -44,7 +44,10 @@ it("adresu kopie na GitHubu předá hubu bez přihlašovacích údajů", () => {
   const git = (...args: string[]) => spawnSync("git", args, { cwd: dir });
   git("init", "-q");
   git("remote", "add", "origin", "https://pristup@github.com/nekdo/muj-hub.git");
-  expect(run("deploy").calls[1]).toBe("deploy --var COPY_REPO:nekdo/muj-hub");
+  expect(run("deploy").calls[1]).toBe("deploy --var COPY_REPO:nekdo/muj-hub --var COPY_UPDATES:0");
+  mkdirSync(path(".github/workflows"), { recursive: true });
+  writeFileSync(path(".github/workflows/aktualizace.yml"), "");
+  expect(run("deploy").calls[1]).toBe("deploy --var COPY_REPO:nekdo/muj-hub --var COPY_UPDATES:1");
   git("remote", "set-url", "origin", "https://gitlab.com/nekdo/muj-hub.git");
   expect(run("deploy").calls[1]).toBe("deploy");
 });
@@ -69,4 +72,6 @@ it.skipIf(!existsSync("instalace/wrangler.jsonc"))("šablona tlačítka se od in
   // Každá proměnná v šabloně by přidala pole do formuláře tlačítka.
   expect(button.vars).toEqual({});
   expect(button.keep_vars).toBe(true);
+  // Bez bloku selže sestavení každého pull requestu s novou verzí. Vazby na ostrá data v něm být nesmí.
+  expect(button.previews).toEqual({});
 });

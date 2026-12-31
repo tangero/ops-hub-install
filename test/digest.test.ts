@@ -123,3 +123,25 @@ it("souhrn bez registrovaného webu, čtení nebo úplného nastavení nevydáv�
   expect(error.html).toContain("Google Search Console");
   expect(error.html).not.toContain("Chybí část nastavení. Chybí část nastavení");
 });
+
+it("stručná volba zruší i čekající podrobnou zprávu a odešle jen počty a odkaz",async () => {
+  const first = new Date("2026-10-26T07:00:00Z");
+  const { env, event, calls, online } = await fixture(first);
+  env.HUB_URL = "https://hub.example.org/";
+  await event("jen-pro-vlastnika","2026-10-26T06:35:00Z");
+  online(false);
+  await expect(sendDigest(env,first)).rejects.toThrow("Resend");
+  expect(calls[0].body).toContain("jen-pro-vlastnika");
+  env.DIGEST_COMPACT = "1";
+  await expect(sendDigest(env,new Date(+first+15000))).rejects.toThrow("Resend");
+  expect(calls[1].key).not.toEqual(calls[0].key);
+  expect(calls[1].body).not.toMatch(/web\.example|jen-pro-vlastnika/);
+  const state = await env.DB.prepare("SELECT pending FROM digest_state").first<{pending:string}>();
+  expect(state?.pending).not.toMatch(/web\.example|jen-pro-vlastnika/);
+  expect(state?.pending).toContain("Změny stavů");
+  expect(state?.pending).toContain("https://hub.example.org/");
+  online(true);
+  await sendDigest(env,new Date(+first+30000));
+  expect(calls[2]).toEqual(calls[1]);
+  expect(await digestDue(env,first)).toBe(false);
+});

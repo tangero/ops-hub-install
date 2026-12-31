@@ -126,6 +126,7 @@ beforeEach(() => {
     "scripts/pruvodce.mjs",
     "scripts/konfigurace.mjs",
     "src/registry.ts",
+    "src/check-id.ts",
     "src/redact.ts",
     "src/web-probe.ts",
     "src/http.ts",
@@ -718,13 +719,40 @@ it("u definic ověří výběr před voláním cloudu, na přístupech odliší 
   expect(links.find((x) => x.has("organization_administration"))?.get("target_name")).toBe("placeni");
 }, 15000);
 
+it("náklady mají oddělené klíče a instalátor ověří oba účty před nasazením", () => {
+  expect(run("instalace", "--mistni").code).toBe(0);
+  save("weby.yml", sites);
+  const config = read("wrangler.toml");
+  for (const [flag, key, bad] of [
+    ["--naklady-cf", "CF_BILLING_ACCOUNT", "ukazka"],
+    ["--naklady-vercel", "VERCEL_BILLING_TEAM", "team_neco?a=1"],
+  ]) {
+    save("wrangler.toml", config.replace(key + ' = ""', key + ' = "' + bad + '"'));
+    const invalid = run("vydat", flag);
+    expect(invalid.code).toBe(1);
+    expect(invalid.output).toContain(key);
+    expect(calls()).not.toContain("deploy");
+  }
+  save("wrangler.toml", config
+    .replace('CF_BILLING_ACCOUNT = ""', 'CF_BILLING_ACCOUNT = "' + "a".repeat(32) + '"')
+    .replace('VERCEL_BILLING_TEAM = ""', 'VERCEL_BILLING_TEAM = "team_Demo"'));
+  const result = run("instalace", "--mistni", "--naklady-cf", "--naklady-vercel");
+  expect(result.code).toBe(0);
+  expect(result.output).toContain("CF_BILLING_TOKEN");
+  expect(result.output).toContain("VERCEL_BILLING_TOKEN");
+  expect(result.output).not.toContain("CF_USAGE_TOKEN");
+}, 15000);
+
 it("kontrola rozliší stránku, přesměrování, nečitelný výsledek a chybu aplikace i za HTTP 200", () => {
   const check = (path: string) => {
-    save("weby.yml", sites + "    health_url: https://example.org/" + path + "?param=nepredavat\n");
+    save("weby.yml", sites + "    health_url: https://example.org/" + path + "\n");
     const result = run("kontrola");
     expect(result.output).not.toContain("nepredavat");
     return result;
   };
+  const invalid = check("zdravi?param=nepredavat");
+  expect(invalid.code).toBe(1);
+  expect(invalid.output).toContain("health_url");
   const healthy = check("zdravi");
   expect(healthy.code).toBe(0);
   expect(healthy.output).toContain("všechny adresy odpovídají");

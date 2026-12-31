@@ -1,16 +1,19 @@
+import { manageFeedback, managesFeedback, submitFeedback } from "./feedback";
 import { citationLink } from "./proposal";
 import { metricTrend } from "./metrics";
-import { runBilling } from "./billing";
+import { billingSources, runBilling } from "./billing";
+import { costOverview, costsEnabled } from "./cost-view";
 import { runDomains } from "./domains";
 import { runUsage } from "./cf/usage";
 import { runInventory } from "./cf/inventory";
 import { disableAccounts, runAmbersight } from "./accounts";
 import { mcp } from "./mcp";
-import { runGsc } from "./gsc";
+import { runGsc, searchKinds } from "./gsc";
+import { cleanup } from "./retention";
 import { definitionScope } from "./definition-scope";
 import { collectDefinitions } from "./definitions";
 import { sameOriginWrite, author, canRead, loginHint, bearer, pushIdentity, sha256Hex } from "./auth";
-import { handlePasskey, passkeyState } from "./passkey";
+import { handlePasskey, passkeyState, rememberCodes } from "./passkey";
 import { checkRelease, refreshRelease, releaseState } from "./releases";
 import { applyReport, validateReport, MAX_BODY_BYTES } from "./report";
 import { checkSilence } from "./silence";
@@ -25,7 +28,7 @@ import { runMatomoConnector } from "./matomo";
 import { AI_INTERVAL_MIN, runAiConnector } from "./ai";
 import { runSecurityConnector } from "./security";
 import { digestDue, sendDigest } from "./digest";
-import { localTime, TRAFFIC_INTERVAL_MIN } from "./traffic";
+import { TRAFFIC_INTERVAL_MIN } from "./traffic";
 import type { Env } from "./types";
 
 import { checkExpirations, configurations, monitoring, safeError, syncEnabled, verifyCredentials } from "./health";
@@ -90,7 +93,7 @@ async function handleSites(req: Request, env: Env, ctx?: Pick<ExecutionContext, 
     await env.DB.prepare("DELETE FROM checks_current WHERE project_id=? AND source IN ('hub-inventory','hub-ai')")
       .bind(result.id)
       .run();
-  return json({ id: result.id, active, sites: await siteList(env.DB) });
+  return json({ id: result.id, active, sites: await siteList(env.DB, true) });
 }
 
 export async function handleFetch(
@@ -100,6 +103,8 @@ export async function handleFetch(
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response> {
   const url = new URL(req.url);
+  if (env.MAINTENANCE === "1" && url.pathname.startsWith("/v1/"))
+    return json({ error: "Probíhá údržba hubu. Zkus to později." }, 503);
   if (sites === null) env = { ...env, PASSKEYS: true };
   if (url.pathname === "/v1/verify") {
     if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
@@ -127,11 +132,13 @@ export async function handleFetch(
     if ("error" in parsed) return parsed.error;
     if (!(await oncePer(env, "release", 20_000))) return json({ error: "Poslední kontrola byla před chvílí, zkus to za 20 sekund." }, 429);
     if (!(await refreshRelease(env, new Date())))
-      return json({ error: "Seznam verzí se z GitHubu nepodařilo načíst. Zkus to za chvíli, hub ho jinak čte sám jednou denně." }, 502);
+      return json({ error: "Seznam verzí se z GitHubu nepodařilo načíst. Zkus to za chvíli, hub ho jinak čte sám každou hodinu." }, 502);
     return json({ release: await releaseState(env, sites === null) });
   }
   if (url.pathname === "/v1/sites" && sites === null) return handleSites(req, env, ctx);
   if (/^\/v1\/passkey(?:\/|$)/.test(url.pathname) && sites === null) return handlePasskey(req, env);
+  if (url.pathname === "/v1/feedback") return submitFeedback(req,env);
+  if (url.pathname === "/v1/feedback/inbox") return manageFeedback(req,env);
   if (url.pathname === "/v1/mcp") return mcp(req, env);
   if (url.pathname === "/v1/report") {
     if (req.method !== "POST") return json({ error: "jen POST" }, 405);
@@ -145,17 +152,19 @@ export async function handleFetch(
       return sites === null
         ? json({ error: "nepřihlášen", hint: loginHint(req, env), key: (env.WRITE_TOKEN ?? "").length >= 32 || !!env.READ_TOKEN, passkey: await passkeyState(req, env) }, 401)
         : json({ error: "nepřihlášen", hint: null }, 401);
+    if (url.pathname === "/v1/costs") return json(await costOverview(env));
     if (url.pathname === "/v1/monitoring") {
       // Stránka čte měření po každém přihlášení. Adresu smí určit jen ověřený správce.
-      if (sites === null && (await author(req, env))) await rememberAddress(env, url.origin);
+      const admin = sites === null && !!(await author(req, env));
+      if (admin) await rememberAddress(env, url.origin);
       const [state, list] = await Promise.all([
         monitoring(env),
         // Nečitelný seznam nesmí skrýt stav měření, chybu ukáže úloha registry.
-        sites === null ? siteList(env.DB).catch(() => null) : null,
+        sites === null ? siteList(env.DB, admin).catch(() => null) : null,
       ]);
       // Vlastní hub autorů se vydává jinak, nové verze v něm nemají co nabízet.
       const release = sites === undefined ? null : await releaseState(env, sites === null).catch(() => null);
-      return json({ ...state, sites: list, channels: channelStates(env), release });
+      return json({ ...state, sites: list, channels: channelStates(env), release, ...(await managesFeedback(req,env) ? { feedbackAdmin:true } : {}) });
     }
     if (url.pathname === "/v1/findings" || url.pathname === "/v1/changes") {
       const cursor = url.searchParams.get("since");
@@ -197,12 +206,14 @@ export async function handleFetch(
         return json({ error: "Neznámý projekt." }, 404);
       return json(await metricTrend(env.DB, series[1], metric, days));
     }
-    if (url.pathname === "/v1/overview") return json(await overview(env.DB));
+    if (url.pathname === "/v1/overview") return json({ ...await overview(env.DB), costsEnabled: costsEnabled(env) });
     if (url.pathname === "/v1/alerts") return json(await listAlerts(env.DB, url.searchParams.get("open") === "1"));
     const m = /^\/v1\/projects\/([a-z0-9._:-]+)$/.exec(url.pathname.replace(/%3A/gi, ":"));
     if (m) {
       const selection = env.GITHUB_DEFINITIONS_TOKEN ? definitionScope(env).key : null;
-      const d = await projectDetail(env.DB, m[1], new Date(), selection ?? "");
+      const kinds = searchKinds(env);
+      const permitted = kinds.length && await author(req, env) ? kinds : [];
+      const d = await projectDetail(env.DB, m[1], new Date(), selection ?? "", permitted);
       return d ? json(d) : json({ error: "neznámý projekt" }, 404);
     }
     return json({ error: "neznámá cesta" }, 404);
@@ -211,18 +222,25 @@ export async function handleFetch(
 }
 
 const DAY_MS = 24 * 3600_000;
+// Cron startuje s odchylkou sekund. Přesná hodina by občas vynechala běh a čekalo by se o čtvrt hodiny déle.
+const RELEASE_MS = 55 * 60_000;
+
+async function jobDue(env: Env, job: string, now: Date, everyMs: number) {
+  if (!everyMs) return true;
+  const last = await env.DB.prepare("SELECT last_run_at, last_ok FROM hub_jobs WHERE job = ?")
+    .bind(job)
+    .first<{ last_run_at: string; last_ok: number }>();
+  return !last?.last_ok || now.getTime() - Date.parse(last.last_run_at) >= everyMs;
+}
 
 async function runJob(
   env: Env,
   job: string,
   now: Date,
   everyMs: number,
-  fn: () => Promise<string | { message: string; partial: boolean } | null>,
+  fn: () => Promise<string | { message: string; partial: boolean } | null | false>,
 ): Promise<boolean> {
-  const last = await env.DB.prepare("SELECT last_run_at, last_ok FROM hub_jobs WHERE job = ?")
-    .bind(job)
-    .first<{ last_run_at: string; last_ok: number }>();
-  if (last && last.last_ok && now.getTime() - Date.parse(last.last_run_at) < everyMs) return true;
+  if (!(await jobDue(env, job, now, everyMs))) return true;
   let ok = true;
   let partial = false;
   let message: string;
@@ -230,6 +248,8 @@ async function runJob(
     const result = await fn();
     // Souběžné spuštění bez vlastní práce nesmí přepsat výsledek druhého běhu.
     if (result === null) return true;
+    // Známá porucha bez nového pokusu se hlásí dohledu, v hub_jobs se nic nemění.
+    if (result === false) return false;
     if (typeof result === "string") message = result;
     else ({ message, partial } = result);
   } catch (e) {
@@ -303,22 +323,40 @@ async function runRegistry(env: Env, now: Date, sites?: Sites, force = false): P
   });
 }
 
-/** Jediný cron hubu (SPEC §6). Každá úloha si hlídá vlastní takt v hub_jobs. */
+/** Hlavní cron hubu (SPEC §6). Každá úloha si hlídá vlastní takt v hub_jobs. */
 export async function handleScheduled(env: Env, now = new Date(), sites?: Sites, verify = false): Promise<boolean> {
+  if (env.MAINTENANCE === "1") return false;
   if (sites === null) env = await withAddress(env);
+  if (sites === null && !verify && (env.SETUP_CODE || env.RECOVERY_CODE)) {
+    try {
+      await rememberCodes(env, now.getTime());
+    } catch {
+      console.warn("Nepodařilo se uložit lhůtu přihlašovacího kódu.");
+    }
+  }
   const digest = !verify && (await digestDue(env, now));
   const interval = (ms: number) => (verify ? 0 : ms);
   // S jediným klíčem z tlačítka má čtení účtu vlastní cron, viz handleAccount. Ruční ověření pustí všechno.
   const apart = !!env.CF_TOKEN && !verify;
+  // Tlačítko nastaví ACCOUNT_CRON i bez CF_TOKEN. Velký výpis nesmí ukončit běh s upozorněními.
+  const separateBilling = !verify && (sites === null || !!env.CF_TOKEN);
   await disableAccounts(env);
   await syncEnabled(env, now);
+  // Externí dohled může hlídat samotný běh. Dílčí závady dál uvidíme v hub_jobs,
+  // v přehledu měření a v návratové hodnotě. Nedokončený běh neodešle žádný signál.
+  let running = true;
+  const core = (ok: boolean) => {
+    if (!ok) running = false;
+    return ok;
+  };
   const results = [
     await runRegistry(env, now, sites, verify),
-    await runJob(env, "web", now, 0, () => runWebConnector(env.DB, now)),
+    core(await runJob(env, "web", now, 0, () => runWebConnector(env.DB, now))),
     // Bez klíče se úloha ani nezapíše, aby po jeho doplnění běžela hned v dalším běhu cronu.
     env.DOMAINS_ENABLED !== "1" ||
       (await runJob(env, "domains", now, 0, () => runDomains(env.DB, now, verify))),
-    !env.GITHUB_BILLING_TOKEN ||
+    separateBilling ||
+      !env.GITHUB_BILLING_TOKEN ||
       (await runJob(env, "github-billing", now, interval(DAY_MS), () => runBilling(env, now, "github-billing"))),
     !env.RAILWAY_VIEW_TOKEN ||
       (await runJob(env, "railway-usage", now, interval(DAY_MS), () => runBilling(env, now, "railway-usage"))),
@@ -337,7 +375,7 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
         "gsc",
         now,
         interval(now.getTime() - Date.parse(now.toISOString().slice(0, 10) + "T06:00:00Z") + 1),
-        () => runGsc(env.DB, env.GOOGLE_SA_JSON!, now),
+        () => runGsc(env.DB, env.GOOGLE_SA_JSON!, now, searchKinds(env)),
       )),
     !env.GOOGLE_SA_JSON ||
       (await runJob(env, "ga4", now, interval(TRAFFIC_INTERVAL_MIN * 60_000), () =>
@@ -362,30 +400,22 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
         return "Kontrola klíčů proběhla.";
       })),
     // Neodeslaná zpráva o nové verzi se zopakuje, dohled nad hubem se kvůli ní ozvat nesmí.
-    sites === undefined || verify || (await runJob(env, "release", now, DAY_MS, () => checkRelease(env, now))) || true,
-    await runJob(env, "silence", now, 0, async () => {
+    sites === undefined || verify || (await runJob(env, "release", now, RELEASE_MS, () => checkRelease(env, now))) || true,
+    core(await runJob(env, "silence", now, 0, async () => {
       const expiring=await checkExpirations(env,now);
       return `${await checkSilence(env.DB, now)} změn, ${expiring} končících klíčů`;
-    }),
+    })),
     verify || (await runJob(env, "revisit", now, 0, async () => `${await revisit(env.DB, now)} k novému posouzení`)),
     verify ||
-      (await runJob(env, "retention", now, DAY_MS, async () => {
-        const cut = new Date(now.getTime() - 90 * DAY_MS).toISOString();
-        await env.DB.batch([
-          env.DB.prepare(
-            "UPDATE digest_state SET pending=NULL WHERE pending IS NOT NULL AND json_extract(pending,'$.day')<? AND (lease IS NULL OR lease_until<=?)",
-          ).bind(localTime(now, "Europe/Prague").day, now.toISOString()),
-          env.DB.prepare("DELETE FROM account_events WHERE observed_at < ?").bind(cut),
-          env.DB.prepare("DELETE FROM usage_hourly WHERE hour < ?").bind(cut),
-          env.DB.prepare("DELETE FROM metric_archive WHERE day < ?").bind(cut.slice(0, 10)),
-          env.DB.prepare("DELETE FROM top_items WHERE week < ?").bind(cut.slice(0, 10)),
-          env.DB.prepare("DELETE FROM check_events WHERE at < ?").bind(cut),
-          env.DB.prepare("DELETE FROM alerts WHERE closed_at IS NOT NULL AND closed_at < ?").bind(cut),
-        ]);
-        return "ok";
-      })),
+      (await runJob(env, "retention", now, DAY_MS, () => cleanup(env, now))),
     !digest || (await runJob(env, "digest", now, 0, () => sendDigest(env, now))),
-    verify || (await runJob(env, "notify", now, 0, () => notificationReport(env,now))),
+    verify || core(await runJob(env, "notify", now, 0, () => notificationReport(env, now))),
+    separateBilling ||
+      !env.CF_BILLING_TOKEN ||
+      (await runJob(env, "cloudflare-billing", now, interval(DAY_MS), () => runBilling(env, now, "cloudflare-billing"))),
+    separateBilling ||
+      !env.VERCEL_BILLING_TOKEN ||
+      (await runJob(env, "vercel-billing", now, interval(DAY_MS), () => runBilling(env, now, "vercel-billing"))),
   ];
   const allOk = results.every(Boolean);
   if (!verify && env.HEARTBEAT_URL) {
@@ -394,22 +424,31 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
       const url = new URL(env.HEARTBEAT_URL!);
       if (url.protocol !== "https:" || url.username || url.password)
         throw new Error("Dohled nad hubem vyžaduje HTTPS bez přihlašovacích údajů v adrese");
-      if (!allOk) url.pathname = url.pathname.replace(/\/$/, "") + "/fail";
+      const signalOk = env.HEARTBEAT_MODE === "provoz" ? running : allOk;
+      if (!signalOk) url.pathname = url.pathname.replace(/\/$/, "") + "/fail";
       const r = await fetch(url.href, { redirect: "manual", signal: AbortSignal.timeout(8000) });
       await r.body?.cancel();
       if (!r.ok) throw new Error(`Dohled nad hubem nepřijal zprávu (HTTP ${r.status})`);
-      return allOk ? "Běh potvrzen" : "Porucha běhu oznámena";
+      if (!signalOk) return "Porucha běhu oznámena";
+      return allOk ? "Běh potvrzen" : "Běh potvrzen s výpadkem dílčího zdroje";
     });
     return allOk && sent;
   }
   return allOk;
 }
 
-/**
- * Čtení účtu Cloudflare v kopii z tlačítka, v každém běhu jedna úloha. Tarif Free dovolí běhu 50 vnějších požadavků
- * a čtení účtu by je vzalo upozorněním na výpadek.
- */
+// V každém běhu ACCOUNT_CRON nejvýše jedna úloha. Velký výpis může vyčerpat CPU dřív, než
+// se stihne zapsat pokus. Proto má každá služba vlastní čas a nemůže blokovat ostatní.
+const priceSlots: Partial<Record<number, keyof ReturnType<typeof billingSources>>> = {
+  7: "github-billing",
+  27: "cloudflare-billing",
+  47: "vercel-billing",
+};
 export async function handleAccount(env: Env, now = new Date()): Promise<boolean> {
+  if (env.MAINTENANCE === "1") return false;
+  const slot = priceSlots[now.getUTCMinutes()];
+  if (slot && billingSources(env)[slot].token && (await jobDue(env, slot, now, DAY_MS)))
+    return runJob(env, slot, now, 0, () => runBilling(env, now, slot));
   if (!env.CF_TOKEN) return true;
   const { results } = await env.DB.prepare(
     `SELECT job,last_run_at,last_ok,(SELECT updated_at FROM site_list WHERE id=1) AS changed FROM hub_jobs
@@ -437,8 +476,11 @@ export const createHub = (sites?: Sites) => {
   return {
     fetch: (req: Request, env: Env, ctx: ExecutionContext) => handleFetch(req, own(env), sites, ctx),
     scheduled: (c: ScheduledController, env: Env, ctx: ExecutionContext) => {
+      if (env.MAINTENANCE === "1") return;
       ctx.waitUntil(
-        c.cron === ACCOUNT_CRON ? handleAccount(own(env)) : handleScheduled(own(env), new Date(), sites),
+        c.cron === ACCOUNT_CRON
+          ? handleAccount(own(env), new Date(c.scheduledTime ?? Date.now()))
+          : handleScheduled(own(env), new Date(), sites),
       );
     },
   } satisfies ExportedHandler<Env>;

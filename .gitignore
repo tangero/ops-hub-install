@@ -8,6 +8,7 @@ cloudflare.json
 
 .venv/
 __pycache__/
+*.pyc
 
 # Místní práci a údaje ke konektorům neukládej do repozitáře.
 .env
