@@ -20,7 +20,7 @@ import { applyReport, validateReport, MAX_BODY_BYTES } from "./report";
 import { checkSilence } from "./silence";
 import { channelStates, notificationReport, sendTest } from "./alerts";
 import { parseInventory, parseSites, parseStoredSites, syncRegistry } from "./registry";
-import { changeSites, rememberAddress, siteList, withAddress } from "./sites";
+import { addedSites, changeSites, rememberAddress, siteList, withAddress } from "./sites";
 import { changeGroups } from "./groups";
 import { handleJobs, ping } from "./jobs";
 import { overview, projectDetail, listAlerts } from "./api";
@@ -78,28 +78,43 @@ async function oncePer(env: Env, action: "verify" | "test" | "release", ms: numb
 }
 
 /** Změna seznamu platí hned: registr se přepíše v odpovědi, nový nebo jinak nastavený web se změří za ní. */
-async function handleSites(req: Request, env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) {
+async function handleSites(req: Request, env: Env, sites?: Sites, ctx?: Pick<ExecutionContext, "waitUntil">) {
   if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
   if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
   const parsed = await readJson(req, 16_384);
   if ("error" in parsed) return parsed.error;
   const now = new Date();
-  const result = await changeSites(env.DB, parsed.body, now);
+  const body = parsed.body as { add?: unknown; remove?: unknown; retire?: unknown; set?: unknown } | null;
+  // Web mohl mezitím přejít do souboru. Trvalé odebrání by mu odvolalo klíč, proto se soubor načte napřed.
+  if (sites !== null && body?.retire === true && !(await runRegistry(env, now, sites, true)))
+    return json({ error: "Soubor se seznamem webů se nepodařilo načíst, web proto zatím neodeberu. Zkus to za chvíli, nebo web jen pozastav." }, 502);
+  const result = await changeSites(env.DB, parsed.body, now, sites !== null);
   if ("error" in result) return json({ error: result.error }, result.status);
   // Uložený seznam převezme nejpozději další cron, i kdyby se teď převzít nepodařil.
-  const active = await runRegistry(env, now, null);
+  const active = await runRegistry(env, now, sites, true);
+  // Seznam z GitHubu výsledky zmizelého webu nechává, web odebraný na stránce po návratu začíná novým měřením.
+  if (sites === undefined && body?.remove !== undefined)
+    await env.DB.batch(
+      ["checks_current", "sources"].map((table) =>
+        env.DB.prepare(`DELETE FROM ${table} WHERE project_id=? AND project_id IN (SELECT id FROM projects WHERE active=0)`).bind(result.id),
+      ),
+    );
+  const list = { ...(await siteList(env.DB, true)), ...(sites !== null && { file: true }) };
+  // Co hub našel v souboru, ze seznamu zase zmizelo. Stránka nesmí potvrdit nastavení, které by neplatilo.
+  if (body?.remove === undefined && !list.items.some((s) => (result.ids ?? [result.id]).includes(s.id)))
+    return json({ error: "Tenhle web už hlídám podle souboru se seznamem webů, uprav ho tam. Obnov stránku." }, 409);
   // Víc webů najednou změří až cron, jinak by odpověď přesáhla limit požadavků tarifu Free.
-  if (active && (result.ids?.length ?? 1) === 1 && ["add", "set"].some((k) => (parsed.body as Record<string, unknown>)[k] !== undefined)) {
+  if (active && (result.ids?.length ?? 1) === 1 && (body?.add !== undefined || body?.set !== undefined)) {
     const measured = runWebConnector(env.DB, now, result.id).catch((e) => console.error(safeError(e, env)));
     if (ctx) ctx.waitUntil(measured);
     else await measured;
   }
   // Znovu přidaný web nesmí čekat zónu Cloudflare, ze které mezitím odešel (requireKnownZones).
-  if (env.CF_TOKEN && (parsed.body as { remove?: unknown }).remove !== undefined)
+  if (env.CF_TOKEN && body?.remove !== undefined)
     await env.DB.prepare("DELETE FROM checks_current WHERE project_id=? AND source IN ('hub-inventory','hub-ai')")
       .bind(result.id)
       .run();
-  return json({ ...result, active, sites: await siteList(env.DB, true) });
+  return json({ ...result, active, sites: list });
 }
 
 /** Skupiny jsou v D1 u všech druhů hubu, i když je seznam webů jinde. */
@@ -112,7 +127,7 @@ async function handleGroups(req: Request, env: Env) {
   return "error" in result ? json({ error: result.error }, result.status) : json(result);
 }
 
-/** Nabídka webů z Cloudflare a jejich zkouška. Hub při tom nic neukládá. */
+/** Nabídka webů z Cloudflare a Vercelu a jejich zkouška. Hub při tom nic neukládá. */
 async function handleFind(req: Request, env: Env, probe: boolean) {
   if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
   if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
@@ -167,8 +182,8 @@ export async function handleFetch(
   if (/^\/v1\/ping(?:\/|$)/.test(url.pathname)) return ping(req, env);
   if (url.pathname === "/v1/jobs") return handleJobs(req, env);
   if (url.pathname === "/v1/groups") return handleGroups(req, env);
-  if (url.pathname === "/v1/sites" && sites === null) return handleSites(req, env, ctx);
-  if (["/v1/sites/find", "/v1/sites/probe"].includes(url.pathname) && sites === null)
+  if (url.pathname === "/v1/sites") return handleSites(req, env, sites, ctx);
+  if (["/v1/sites/find", "/v1/sites/probe"].includes(url.pathname))
     return handleFind(req, env, url.pathname.endsWith("probe"));
   if (/^\/v1\/passkey(?:\/|$)/.test(url.pathname) && sites === null) return handlePasskey(req, env);
   if (url.pathname === "/v1/feedback") return submitFeedback(req,env);
@@ -192,12 +207,12 @@ export async function handleFetch(
     if (url.pathname === "/v1/costs") return json(await costOverview(env));
     if (url.pathname === "/v1/monitoring") {
       // Stránka čte měření po každém přihlášení. Adresu smí určit jen ověřený správce.
-      const admin = sites === null && !!(await author(req, env));
-      if (admin) await rememberAddress(env, url.origin);
+      const admin = !!(await author(req, env));
+      if (admin && sites === null) await rememberAddress(env, url.origin);
       const [state, list] = await Promise.all([
         monitoring(env),
         // Nečitelný seznam nesmí skrýt stav měření, chybu ukáže úloha registry.
-        sites === null ? siteList(env.DB, admin).catch(() => null) : null,
+        siteList(env.DB, admin).then((l) => (sites === null ? l : { ...l, file: true })).catch(() => null),
       ]);
       // Vlastní hub autorů se vydává jinak, nové verze v něm nemají co nabízet.
       const release = sites === undefined ? null : await releaseState(env, sites === null).catch(() => null);
@@ -323,22 +338,28 @@ async function runRegistry(env: Env, now: Date, sites?: Sites, force = false): P
     return runJob(env, "registry", now, force ? 0 : DAY_MS, async () => {
       if (!env.REGISTRY_REPO || !env.REGISTRY_PATH) throw new Error("chybí REGISTRY_REPO nebo REGISTRY_PATH");
       const projects = parseInventory(await fetchRepoFile(env.REGISTRY_REPO, env.REGISTRY_PATH, env.GITHUB_TOKEN));
-      await syncRegistry(env.DB, projects, now);
-      return `${projects.length} projektů`;
+      const added = await addedSites(env.DB, projects, now);
+      await syncRegistry(env.DB, [...projects, ...added], now);
+      // Web, který z registru zmizel, nesmí dál vyžadovat svou zónu Cloudflare (requireKnownZones).
+      if (env.CF_TOKEN)
+        await env.DB.prepare(
+          "DELETE FROM checks_current WHERE source IN ('hub-inventory','hub-ai') AND project_id IN (SELECT id FROM projects WHERE active=0 AND scope='web')",
+        ).run();
+      return `${projects.length + added.length} projektů`;
     });
   }
   const stored = sites === null;
-  let text: string | null = sites;
-  if (stored) {
-    try {
-      text = (await env.DB.prepare("SELECT body FROM site_list WHERE id = 1").first<{ body: string }>())?.body ?? null;
-    } catch (e) {
-      // Chyba patří k úloze. Dosavadní weby se změří a upozornění odejdou i bez čtení seznamu.
-      return runJob(env, "registry", now, 0, async () => {
-        throw e;
-      });
-    }
+  let list: string | null;
+  try {
+    list = (await env.DB.prepare("SELECT body FROM site_list WHERE id = 1").first<{ body: string }>())?.body ?? null;
+  } catch (e) {
+    // Chyba patří k úloze. Dosavadní weby se změří a upozornění odejdou i bez čtení seznamu.
+    return runJob(env, "registry", now, 0, async () => {
+      throw e;
+    });
   }
+  // Weby přidané na stránce doplňují soubor, změna kteréhokoli z obou se proto musí poznat.
+  const text = stored ? list : list === null ? sites : sites + "\n" + list;
   if (text === null) {
     return runJob(env, "registry", now, 0, async () => {
       // Hub, který dosud četl weby.yml, nesmí po přepnutí vstupu potichu přestat hlídat.
@@ -354,7 +375,15 @@ async function runRegistry(env: Env, now: Date, sites?: Sites, force = false): P
   }>();
   const same = !!last?.last_message?.endsWith(version);
   return runJob(env, "registry", now, same && !force ? DAY_MS : 0, async () => {
-    const projects = stored ? parseStoredSites(text) : parseSites(text);
+    // Hub dosud četl soubor a v D1 má jen doplněk. Po přepnutí vstupu by ostatní weby potichu přestal hlídat.
+    if (stored && !last?.last_message?.includes("seznam v D1")) {
+      const listed = new Set(parseStoredSites(text).map((p) => p.id));
+      const { results } = await env.DB.prepare("SELECT id FROM projects WHERE active=1 AND scope='web'").all<{ id: string }>();
+      if (results.some((p) => !listed.has(p.id)))
+        throw new Error("Seznam webů v D1 neobsahuje všechny dosavadní weby, hlídám dál původní seznam");
+    }
+    const file = stored ? [] : parseSites(sites);
+    const projects = stored ? parseStoredSites(text) : [...file, ...(await addedSites(env.DB, file, now))];
     await syncRegistry(env.DB, projects, now, !same);
     return `${projects.length} webů, ${version}`;
   });
@@ -513,7 +542,8 @@ export async function handleAccount(env: Env, now = new Date()): Promise<boolean
 }
 
 export const createHub = (sites?: Sites) => {
-  const own = (env: Env) => (sites === null ? withCfToken(env) : env);
+  // Instalace z terminálu má samostatné klíče a jediný cron, CF_TOKEN by v ní zastavil čtení účtu.
+  const own = (env: Env) => (typeof sites === "string" ? { ...env, CF_TOKEN: undefined } : withCfToken(env));
   return {
     fetch: (req: Request, env: Env, ctx: ExecutionContext) => handleFetch(req, own(env), sites, ctx),
     scheduled: (c: ScheduledController, env: Env, ctx: ExecutionContext) => {

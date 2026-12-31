@@ -70,7 +70,7 @@ it("chybějící oprávnění přizná a zbytek nabídne", async () => {
   denied = ["/zones"];
   expect(await call("/v1/sites/find", {})).toMatchObject({ status: 502, body: { error: expect.stringContaining("oprávnění Zone") } });
   delete env.CF_TOKEN;
-  expect((await find()).error).toContain("Chybí klíč CF_TOKEN");
+  expect((await find()).error).toContain("Chybí klíč ke Cloudflare");
 });
 it("rozliší chybějící oprávnění k účtu a se známým účtem nabídne zbytek i bez domén", async () => {
   denied = ["/accounts"];
@@ -97,9 +97,8 @@ it("pomalý web nezdrží výsledky ostatních", async () => {
   await vi.advanceTimersByTimeAsync(15_000);
   expect((await waiting).body.results.map((r: any) => r.state)).toEqual(["ok", "fail"]);
 });
-it("hledá jen správce v hubu se seznamem v D1", async () => {
+it("hledá jen správce", async () => {
   for (const path of ["/v1/sites/find", "/v1/sites/probe"]) {
     expect((await call(path, {}, "r".repeat(40))).status).toBe(403);
-    expect((await call(path, {}, WRITE, "weby: []")).status).toBe(405);
   }
 });

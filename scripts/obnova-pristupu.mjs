@@ -71,8 +71,10 @@ export function selection(state, record) {
   }
   for (const [i,[id,hash]] of list.paused.entries())
     if (!retired.has(id) && (record.weby.includes(hash) || record.paused.includes(hash))) alreadyPaused.push(i);
+  // Web ze souboru (weby.yml, inventory.yml) v seznamu ze stránky není a řídí se jen evidencí.
+  const listed = new Set([...list.weby, ...list.paused].map(([id]) => id));
   const active = state.active.filter(entry => record.active.includes(digest(entry))
-    && !retired.has(entry[0]) && (!state.list || enabled.has(entry[0]))).map(([id]) => id);
+    && !retired.has(entry[0]) && (!listed.has(entry[0]) || enabled.has(entry[0]))).map(([id]) => id);
   const keys = state.keys.filter(([, ...entry]) => record.keys.includes(digest(entry))).map(([row]) => row);
   const push = state.push.filter(entry => record.push.includes(digest(entry)) && active.includes(entry[0])).map(([id]) => id);
   // Vyměněnou adresu záloha nesmí oživit, úloha se ale hlídá dál. Zrušená úloha se nevrátí.

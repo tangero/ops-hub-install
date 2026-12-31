@@ -1,4 +1,4 @@
-20805d1ba8385acc9dcd608d3899f047c2e75290 security-watch 050d6f453512f1f2c48d622fea0db0e2375c0723
+cdd4e5a35e566869a47a190fbe1d5da13a621178 security-watch 050d6f453512f1f2c48d622fea0db0e2375c0723
 .github/workflows/ci.yml
 THIRD-PARTY.md
 LICENSE
@@ -177,6 +177,7 @@ src/sources.ts
 src/time.ts
 src/traffic.ts
 src/types.ts
+src/vercel.ts
 src/web-probe.ts
 src/web.ts
 src/yml.d.ts
@@ -247,6 +248,7 @@ test/verze.test.ts
 test/web-odpoved.test.ts
 test/web.test.ts
 test/weby-na-strance.test.ts
+test/weby-vsude.test.ts
 test/worker-runtime.test.ts
 test/wrangler-nastaveni.test.ts
 test/zpravy-soukromi.test.ts

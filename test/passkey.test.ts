@@ -336,6 +336,18 @@ it("po obnovení zálohy relace ani odebraný web a zařízení nefungují, pone
   expect((await signIn(b)).status).toBe(200);
 });
 
+it("obnova ponechá weby ze souboru i vedle seznamu ze stránky",async () => {
+  const at = new Date().toISOString();
+  for (const id of ["soubor","stranka","vyrazeny"])
+    await env.DB.prepare("INSERT INTO projects(id,name,url,updated_at) VALUES(?,?,?,?)").bind(id,id,`https://${id}.cz/`,at).run();
+  const weby = (...ids:string[]) => JSON.stringify({weby:ids.map(id => ({id,name:id+".cz"}))});
+  await env.DB.prepare("INSERT INTO site_list(id,body,updated_at) VALUES(1,?,?)").bind(weby("stranka"),at).run();
+  const record = checkpoint(await snapshot(env.DB),"local");
+  // V záloze byl v seznamu ještě web, který správce mezitím odebral.
+  await env.DB.prepare("UPDATE site_list SET body=?").bind(weby("stranka","vyrazeny")).run();
+  expect(selection(await snapshot(env.DB),record).active.sort()).toEqual(["soubor","stranka"]);
+});
+
 it("záloha z doby před prvním přihlášením neoživí již použitý kód ani po nasazení nové verze",async () => {
   const old = makeDb();
   await setUp(await device());

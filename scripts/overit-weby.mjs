@@ -130,9 +130,9 @@ try {
     }
     await page.click('[data-view="sites"]');
     assert.equal(await page.locator("#silent").isVisible(), true);
-    // Bez klíče CF_TOKEN hub řekne proč nic nenabízí a ruční zadání funguje dál.
+    // Bez připojených účtů hub řekne proč nic nenabízí a ruční zadání funguje dál.
     await page.click("#openAdd");
-    await page.getByText("Chybí klíč CF_TOKEN").waitFor();
+    await page.getByText("Chybí klíč ke Cloudflare").waitFor();
     await page.fill("#newSites", "http://example.com");
     await page.click("#addSites .primary");
     await page.getByText("Hub měří jen weby s https://.").waitFor();
@@ -141,13 +141,14 @@ try {
     const offered = [["a.cz", "ok", false], ["shop.a.cz", "fail", false], ["novy.pages.dev", "ok", true]];
     await page.route("**/v1/sites/find", (r) => r.fulfill({ json: {
       items: offered.map(([name, , trial]) => ({ name, url: `https://${name}/`, from: trial ? "Pages" : "Workers", trial })),
-      hidden: { watched: 2, paused: 0, retired: 1 }, problems: ["Domény Workerů se nepodařilo načíst."],
+      hidden: { watched: 2, paused: 0, retired: 1 }, problems: ["Domény Workerů se nepodařilo načíst."], missing: ["Vercel"],
     } }), { times: 1 });
     await page.route("**/v1/sites/probe", (r) => r.fulfill({ json: {
       results: offered.map(([name, state]) => ({ url: `https://${name}/`, state, message: state === "ok" ? "HTTP 200" : "HTTP 500" })),
     } }), { times: 1 });
     await page.click("#openAdd");
     await page.getByText("zkušební jsem nechal na tobě").waitFor();
+    await page.getByText("Vercel zatím není připojený.").waitFor();
     assert.deepEqual(await page.locator("#foundSites input").evaluateAll((all) => all.map((x) => x.checked)), [true, false, false]);
     await page.fill("#newSites", "b.cz, https://c.cz/akce,2026.html");
     await page.getByRole("button", { name: "Přidat vybrané (3)" }).waitFor();

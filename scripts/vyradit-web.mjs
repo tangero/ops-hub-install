@@ -16,7 +16,7 @@ const done = flags.includes("--potvrdit=" + id);
 // Jediný databázový příkaz. Opakované ověření vylučuje záměnu webu, který už je znovu aktivní.
 const filter = `FROM projects WHERE id='${id}' AND active=0 AND scope='web'
   AND NOT EXISTS(SELECT 1 FROM retired_projects WHERE project_id=projects.id)
-  AND NOT EXISTS(SELECT 1 FROM site_list)`;
+  AND NOT EXISTS(SELECT 1 FROM site_list,json_each(site_list.body,'$.paused') w WHERE w.value->>'id'=projects.id)`;
 const command = done
   ? `INSERT INTO retired_projects(project_id,retired_at)
      SELECT id,'${new Date().toISOString()}' ${filter} RETURNING project_id`
@@ -29,7 +29,7 @@ if (!result.status && !result.error) {
 }
 if (!out?.success || !Array.isArray(out.results)) stop("Výsledek neznám. Ověř databázi, migrace a stav webu před dalším pokusem.");
 if (out.results.length !== 1 || out.results[0].project_id !== id)
-  stop("Očekávám pozastavený web ze souboru. Vyčkej na změnu registru. V kopii z tlačítka použij Správu webů.");
+  stop("Očekávám pozastavený web ze souboru. Vyčkej na změnu registru. Web přidaný na stránce odeber ve Správě webů.");
 const where = scope === "--remote" ? "Cloudflare" : "místní D1";
 if (done) console.log(`Vyřazeno (${where}) · ${id}. Původní klíč už neplatí. Historie zůstává pod původním ID.`);
 else console.log(`Náhled (${where}) · ${id}. ${out.results[0].issued ? "Platí uložený klíč, po potvrzení ho odvoláš." : "Bez klíče."}

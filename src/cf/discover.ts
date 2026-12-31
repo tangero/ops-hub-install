@@ -2,6 +2,7 @@ import { parse } from "tldts";
 import { RemoteHttpError } from "../accounts";
 import { address, knownAddresses, siteFromInput } from "../sites";
 import type { CheckState, Env } from "../types";
+import { vercelAccess, vercelHosts } from "../vercel";
 import { measureAddress } from "../web-probe";
 import { detectConfig } from "./auto";
 import { cfClient } from "./client";
@@ -15,7 +16,7 @@ const PROBE_MS = 15_000;
 type Zone = { id: string; name: string; status?: string; account?: { id?: string } };
 type Page = { name: string; subdomain?: string; domains?: string[] };
 type WorkerDomain = { hostname: string; service?: string; enabled?: boolean };
-export type Found = { url: string; name: string; from: "Workers" | "Pages" | "doména"; trial: boolean };
+export type Found = { url: string; name: string; from: "Workers" | "Pages" | "Vercel" | "doména"; trial: boolean };
 
 const TRIAL = /(?:^|[.-])(?:test|testing|dev|devel|staging|stage|preview|beta|demo|sandbox)\d*(?=[.-]|$)/;
 const TRIAL_DOMAIN = /-(?:test|staging|stage|preview|beta|demo|sandbox)\d*$/;
@@ -25,52 +26,79 @@ function isTrial(host: string) {
   return !!isPrivate || TRIAL.test(subdomain ?? "") || TRIAL_DOMAIN.test(domainWithoutSuffix ?? "");
 }
 
-function reason(e: unknown, permission: string) {
+function reason(e: unknown, permission: string, key: string) {
   if (!(e instanceof RemoteHttpError)) return e instanceof Error ? e.message : "Čtení selhalo.";
-  if (e.status === 401) return "Klíč CF_TOKEN neplatí. Vytvoř nový podle návodu.";
-  if (e.status === 403) return `Klíči CF_TOKEN chybí oprávnění ${permission} pro čtení.`;
+  if (e.status === 401) return `Klíč ${key} neplatí. Vytvoř nový podle návodu.`;
+  if (e.status === 403) return `Klíči ${key} chybí oprávnění ${permission} pro čtení.`;
   if (e.status === 429) return "Cloudflare omezil počet čtení. Zkus to za pár minut.";
   return `Cloudflare odpověděl chybou HTTP ${e.status}. Zkus to za chvíli.`;
 }
+function vercelReason(e: unknown) {
+  if (!(e instanceof RemoteHttpError)) return e instanceof Error ? e.message : "Čtení selhalo.";
+  if (e.status === 429) return "Vercel omezil počet čtení. Zkus to za pár minut.";
+  return [400, 401, 403].includes(e.status)
+    ? "Ověř údaje integrace a její oprávnění Project pro čtení, postup je v návodu."
+    : `Vercel odpověděl chybou HTTP ${e.status}. Zkus to za chvíli.`;
+}
 
-/** Weby z účtu Cloudflare, které hub ještě nezná. Nic neukládá, výběr potvrzuje správce. */
-export async function findSites(env: Env, ownHost: string) {
-  if (!env.CF_TOKEN) return { error: "Chybí klíč CF_TOKEN, weby v Cloudflare proto nenajdu. Vlož adresy ručně." };
+type Add = (host: unknown, from: Found["from"]) => void;
+
+/** Vrátí chybu, jen když se z Cloudflare nedá načíst vůbec nic. */
+async function fromCloudflare(env: Env, key: string, add: Add, problems: string[]): Promise<{ error?: string; domains?: () => void }> {
   const { results } = await env.DB.prepare("SELECT id,url FROM projects WHERE scope='web' AND active=1 ORDER BY id").all<{
     id: string;
     url: string | null;
   }>();
-  const key = env.CF_USAGE_TOKEN || env.CF_TOKEN;
-  // Neúplná nabídka je lepší než žádná, chybějící část ale musí být vidět.
-  const problems: string[] = [];
+  const name = key === env.CF_TOKEN ? "CF_TOKEN" : "CF_USAGE_TOKEN";
   let account: string,
     zones: Zone[] = [];
   try {
     zones = await cfClient(key, "").list<Zone>("/zones?per_page=50");
   } catch (e) {
     // Bez CF_CONFIG se účet pozná jen podle domén, dál se tedy nedostaneme.
-    if (!env.CF_CONFIG) return { error: reason(e, "Zone") };
-    problems.push(`Domény se nepodařilo načíst. ${reason(e, "Zone")}`);
+    if (!env.CF_CONFIG) return { error: reason(e, "Zone", name) };
+    problems.push(`Domény se nepodařilo načíst. ${reason(e, "Zone", name)}`);
   }
   try {
     account = env.CF_CONFIG
       ? parseCf(env.CF_CONFIG, new Set(results.map((r) => r.id))).account
       : (await detectConfig(cfClient(key, ""), results)).account;
   } catch (e) {
-    return { error: reason(e, "Account Settings") };
+    return { error: reason(e, "Account Settings", name) };
   }
   const client = cfClient(key, account);
   const part = <T>(path: string, label: string, permission: string) =>
     client.list<T>(path).catch((e) => {
-      problems.push(`${label} se nepodařilo načíst. ${reason(e, permission)}`);
+      problems.push(`${label} se nepodařilo načíst. ${reason(e, permission, name)}`);
       return [] as T[];
     });
   const [workers, pages] = await Promise.all([
     part<WorkerDomain>("/workers/domains", "Domény Workerů", "Workers Scripts"),
     part<Page>("/pages/projects", "Projekty Pages", "Cloudflare Pages"),
   ]);
+  for (const w of workers) if (w?.enabled !== false) add(w?.hostname, "Workers");
+  for (const p of pages) {
+    const own = (p?.domains ?? []).filter((d) => d !== p.subdomain && !d.endsWith(".pages.dev"));
+    for (const host of own.length ? own : [p?.subdomain]) add(host, "Pages");
+  }
+  // Doména jen v DNS je nejslabší údaj, zapíše se proto až po projektech ze všech služeb.
+  return {
+    domains: () => {
+      for (const z of zones) if (z?.account?.id === account && (z.status ?? "active") === "active") add(z.name, "doména");
+    },
+  };
+}
+
+/** Weby z účtů Cloudflare a Vercel, které hub ještě nezná. Nic neukládá, výběr potvrzuje správce. */
+export async function findSites(env: Env, ownHost: string) {
+  const key = env.CF_USAGE_TOKEN || env.CF_TOKEN,
+    vercel = !!vercelAccess(env);
+  if (!key && !vercel)
+    return { error: "Chybí klíč ke Cloudflare i integrace pro Vercel, weby proto nenajdu. Připoj je podle návodu, oddíl Hledání webů, nebo vlož adresy ručně." };
+  // Neúplná nabídka je lepší než žádná, chybějící část ale musí být vidět.
+  const problems: string[] = [];
   const found = new Map<string, Found>();
-  const add = (host: unknown, from: Found["from"]) => {
+  const add: Add = (host, from) => {
     const made = siteFromInput(host);
     if ("error" in made || made.site.name === ownHost) return;
     const { name, url } = made.site;
@@ -79,12 +107,21 @@ export async function findSites(env: Env, ownHost: string) {
     if (same && (from === "doména" || !same.name.startsWith("www.") || name.startsWith("www."))) return;
     found.set(address(url), { url: url!, name, from, trial: isTrial(name) });
   };
-  for (const w of workers) if (w?.enabled !== false) add(w?.hostname, "Workers");
-  for (const p of pages) {
-    const own = (p?.domains ?? []).filter((d) => d !== p.subdomain && !d.endsWith(".pages.dev"));
-    for (const host of own.length ? own : [p?.subdomain]) add(host, "Pages");
+  const cf = key ? await fromCloudflare(env, key, add, problems) : {};
+  if (cf.error && !vercel) return { error: cf.error };
+  if (cf.error) problems.push(`Weby z Cloudflare se nepodařilo načíst. ${cf.error}`);
+  if (vercel) {
+    try {
+      const read = await vercelHosts(env);
+      for (const host of read.hosts) add(host, "Vercel");
+      if (!read.complete) problems.push("Na Vercelu máš víc než 300 projektů, další jsem nenačetl. Chybějící adresy vlož ručně.");
+    } catch (e) {
+      const why = `Projekty z Vercelu se nepodařilo načíst. ${vercelReason(e)}`;
+      if (!key || cf.error) return { error: [cf.error, why].filter(Boolean).join(" ") };
+      problems.push(why);
+    }
   }
-  for (const z of zones) if (z?.account?.id === account && (z.status ?? "active") === "active") add(z.name, "doména");
+  cf.domains?.();
 
   const known = await knownAddresses(env.DB);
   const hidden = { watched: 0, paused: 0, retired: 0 };
@@ -97,7 +134,7 @@ export async function findSites(env: Env, ownHost: string) {
     .map(([a, item]) => ({ item, host: a, domain: parsed(a).domain ?? a }))
     .sort((a, b) => a.domain.localeCompare(b.domain) || a.host.length - b.host.length || a.host.localeCompare(b.host))
     .map(({ item }) => item);
-  return { items, hidden, problems };
+  return { items, hidden, problems, missing: [...(key ? [] : ["Cloudflare"]), ...(vercel ? [] : ["Vercel"])] };
 }
 
 /** Vyzkouší, co z nabídky odpovídá. Výsledek se neukládá. */

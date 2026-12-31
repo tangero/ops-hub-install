@@ -999,7 +999,7 @@ try {
     assert.equal(await reader.locator("#matrix tr.member:visible").count(), 3);
     await reader.close();
     // Správa: přejmenování, vyjmutí, návrat k doméně a vlastní skupina.
-    assert.equal(await page.locator("#openAdd").isVisible(), false);
+    assert.equal(await page.locator("#openAdd").isVisible(), true);
     await page.click("#editGroups");
     await shot("sprava");
     await page.getByRole("button", { name: "Přejmenovat example.com" }).click();

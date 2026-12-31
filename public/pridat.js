@@ -1,6 +1,6 @@
-// Přidání webů v kopii z tlačítka: nabídka z Cloudflare a vlastní seznam adres. Ukládá až tlačítko Přidat.
+// Přidání webů: nabídka z Cloudflare a Vercelu a vlastní seznam adres. Ve všech druzích hubu stejné. Ukládá až tlačítko Přidat.
 const PROBE_BATCH = 5; // stejně jako src/cf/discover.ts
-const FROM = { Workers: "Worker", Pages: "Pages", doména: "doména v Cloudflare" };
+const FROM = { Workers: "Worker", Pages: "Pages", Vercel: "Vercel", doména: "doména v Cloudflare" };
 
 /** Počká na první měření jediného přidaného webu a ohlásí ho. */
 async function firstResult(id, active) {
@@ -34,7 +34,7 @@ function hiddenText({ watched, paused, retired }) {
 }
 
 async function showAddSites() {
-  const status = el("p", { role: "status", id: "findStatus" }, "Hledám weby ve tvém účtu Cloudflare…"),
+  const status = el("p", { role: "status", id: "findStatus" }, "Hledám weby ve tvých účtech…"),
     found = el("ul", { id: "foundSites" }),
     notes = el("div", {}),
     error = el("p", { class: "err", role: "alert" }),
@@ -58,7 +58,7 @@ async function showAddSites() {
     status, found, notes,
     el("label", { for: "newSites" }, "Další adresy"),
     input,
-    el("span", { class: "hint", id: "newSitesHint" }, "Každou na nový řádek. Hodí se pro weby, které v Cloudflare nejsou nebo je seznam neukázal."),
+    el("span", { class: "hint", id: "newSitesHint" }, "Každou na nový řádek. Hodí se pro weby, které běží jinde nebo je seznam neukázal."),
     error, submit,
   );
   input.oninput = recount;
@@ -95,16 +95,17 @@ async function showAddSites() {
   try {
     offer = await api("/v1/sites/find", {});
   } catch (err) {
-    if (open()) status.textContent = err.status ? err.message : "Weby z Cloudflare se nepodařilo načíst. Vlož adresy ručně, nebo to zkus znovu.";
+    if (open()) status.textContent = err.status ? err.message : "Seznam webů se nepodařilo načíst. Vlož adresy ručně, nebo to zkus znovu.";
     return;
   }
   if (!open()) return;
   notes.replaceChildren(
     ...offer.problems.map((p) => el("p", { class: "err" }, p)),
     hiddenText(offer.hidden) ? el("p", { class: "hint" }, hiddenText(offer.hidden)) : "",
+    offer.missing.length ? el("p", { class: "hint" }, offer.missing.join(" a ") + " zatím není připojený. Postup je v návodu, oddíl Hledání webů.") : "",
   );
   if (!offer.items.length) {
-    status.textContent = offer.problems.length ? "Žádný další web jsem nenašel, seznam ale není úplný." : "V Cloudflare jsem žádný další web nenašel.";
+    status.textContent = offer.problems.length ? "Žádný další web jsem nenašel, seznam ale není úplný." : "Žádný další web jsem nenašel.";
     return;
   }
   for (const item of offer.items) {

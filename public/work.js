@@ -1131,7 +1131,7 @@ async function showFinding(id, list, saved = false, draft = null) {
   }
 }
 
-/** Seznam webů se na stránce mění jen v hubu, který ho má v D1. Skupiny i seznam mění jen správce. */
+/** Seznam webů, skupiny i úlohy mění jen správce. Weby ze souboru stránka nemění, jen přidává další. */
 function showSiteTools() {
   $("#connectAgent").hidden = !writable;
   // Skupiny a úlohy jsou v D1 u všech druhů hubu, i když je seznam webů jinde.
@@ -1267,6 +1267,7 @@ function showSiteList(error = "") {
     error ? el("p", { class: "err", role: "alert" }, error) : "",
     paragraph("Pozastavený web můžeš obnovit se stejnou historií a klíčem."),
     paragraph("Odebrání je trvalé a zruší klíč webu. Historie zůstane oddělená. Nové přidání začne s prázdným přehledem."),
+    siteList?.file ? paragraph("Tady jsou jen weby přidané na stránce. Ostatní upravíš v souboru se seznamem webů.") : "",
     rows.length ? el("ul", { id: "siteList" }, rows) : paragraph("Seznam je prázdný."),
   );
 }

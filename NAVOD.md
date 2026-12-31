@@ -67,13 +67,13 @@ Soubory `weby.yml`, `wrangler.toml` a `.dev.vars` jsou jen na tvém počítači.
 
 ## Změna webů
 
-**Po instalaci tlačítkem** přidáš weby volbou *Weby → Přidat web nebo službu*. Hub najde domény, Workery a projekty Pages v tvém účtu Cloudflare, vyzkouší je a odpovídající zaškrtne. Zkušební adresy nechá na tobě. Weby odjinud a subdomény, které v nabídce chybí, vlož jako seznam, každou adresu na nový řádek. Hlídat se začnou až po stisku *Přidat*.
+**Na stránce hubu** přidáš weby volbou *Weby → Přidat web nebo službu*. Hub najde domény, Workery a projekty Pages v tvém účtu Cloudflare a projekty na Vercelu, vyzkouší je a odpovídající zaškrtne. Zkušební adresy nechá na tobě. Funguje to stejně po instalaci tlačítkem i z terminálu, účty připojíš podle části [Hledání webů](#hledání-webů). Weby odjinud a subdomény, které v nabídce chybí, vlož jako seznam, každou adresu na nový řádek. Hlídat se začnou až po stisku *Přidat*.
 
 Pro pozastavení nebo odebrání otevři *Weby → Správa webů*. Po volbě *Pozastavit* se měření a příjem hlášení zastaví. Tlačítkem *Obnovit hlídání* vrátíš stejný web s historií a původním klíčem. Volba *Odebrat* vyžaduje druhé potvrzení. Odvolá klíč, oddělí historii a vyhradí původní ID. Pokud později přidáš stejnou adresu, hub jí přidělí jiné ID.
 
 **Skupiny webů.** Weby se stejnou hlavní doménou, třeba `mujweb.cz` a `blog.mujweb.cz`, hub ukáže v tabulce jako jeden řádek s nejhorším stavem uvnitř. Kliknutím na jméno skupiny uvidíš jednotlivé weby. V *Weby → Skupiny webů* můžeš skupinu přejmenovat, web přesunout, osamostatnit nebo založit skupinu vlastní. Měření ani upozornění se tím nemění, zprávy chodí dál za každý web zvlášť. Funguje to stejně po instalaci tlačítkem i z terminálu.
 
-**Po instalaci z terminálu** uprav `weby.yml` a spusť
+**Po instalaci z terminálu** máš navíc soubor `weby.yml`. Weby přidané na stránce ho jen doplňují a uložené jsou v databázi hubu. Web, který je v obou, se řídí souborem. Když chceš web přesunout ze stránky do souboru, dej mu tam stejné `id`, jinak začne s prázdnou historií. Pozastavený web nejdřív obnov. Ze seznamu na stránce ho hub pak vyřadí sám. Weby ze souboru na stránce pozastavit ani upravit nejde. Uprav `weby.yml` a spusť
 
 ```bash
 npm run vydat
@@ -92,6 +92,18 @@ Volitelná adresa `health_url` má vracet JSON do 64 KiB. Vyzkoušej třeba `{"s
 **Poslední nasazení u výpadku.** Běží-li web na Cloudflare a hub má klíč k účtu, upozornění na výpadek uvede poslední nasazení z předchozích 24 hodin: čas, verzi a název Workeru nebo projektu Pages. Najdeš ho i v detailu nálezu a v zadání pro AI asistenta. Je to vodítko, ne důkaz příčiny. Nic nenastavuješ. U webu jinde nebo u Workeru připojeného přes routu hub napíše, že nasazení nezná, a výpadek ohlásí stejně.
 
 **Pomalá odezva** se hlídá sama. Dvě odpovědi po sobě delší než 5 sekund jsou varování na stránce, po hodině přijde upozornění. Skončí po dvou rychlých odpovědích. Jinou mez od 1 do 9 sekund nastavíš na stejném místě, ve `weby.yml` polem `slow_seconds`.
+
+### Hledání webů
+
+**Cloudflare.** Po instalaci tlačítkem stačí klíč `CF_TOKEN`. Po instalaci z terminálu hub použije `CF_USAGE_TOKEN` z části [Hlídání účtu Cloudflare](#hlídání-účtu-cloudflare), `CF_TOKEN` v ní neplatí. Pro hledání tomu klíči přidej čtení **Workers Scripts**, **Cloudflare Pages** a **Zone**. Co chybí, hub při hledání napíše. Najde domény, Workery na vlastní doméně a projekty Pages. Worker dostupný jen na `workers.dev` vlož ručně.
+
+**Vercel.** Hub potřebuje vlastní integraci s právem jen číst. Osobní token nepoužívej, umí projekty i měnit a mazat.
+
+1. Ve Vercelu otevři [Integrations Console](https://vercel.com/dashboard/integrations/console) a založ integraci. U oprávnění **Project** zvol **Read**, ostatní nech vypnutá. Zveřejňovat ji nemusíš.
+2. Nainstaluj ji do svého týmu a vyber projekty, které má hub vidět. Identifikátor instalace začíná `icfg_`, najdeš ho v adrese stránky s nastavením nainstalované integrace.
+3. V kopii z tlačítka otevři u Workeru *Settings → Variables and Secrets* a přidej `VERCEL_CLIENT_ID` a `VERCEL_INSTALLATION` jako text a `VERCEL_CLIENT_SECRET` jako *Secret*. Po instalaci z terminálu patří první dva do `[vars]` ve `wrangler.toml` a tajný klíč uložíš příkazem `npm run wrangler -- secret put VERCEL_CLIENT_SECRET`.
+
+Hub si při každém hledání vyžádá [klíč platný hodinu](https://vercel.com/docs/integrations/create-integration/short-lived-access-tokens) a neukládá ho. Pokud už přes integraci čteš [náklady](#náklady-na-služby), stačí jí přidat oprávnění Project pro čtení a změnu ve Vercelu potvrdit.
 
 ## Co jde zapnout navíc
 

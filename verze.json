@@ -1,5 +1,16 @@
 [
   {
+    "verze": "2026.12.31.3",
+    "nazev": "Weby z Cloudflare a Vercelu ve všech instalacích",
+    "novinky": [
+      "Tlačítko „Přidat web nebo službu“ najde kromě Cloudflare i projekty na Vercelu a funguje také po instalaci z terminálu."
+    ],
+    "opravy": [],
+    "udelej": [
+      "Chceš-li hledat i na Vercelu, založ si integraci jen pro čtení podle návodu, oddíl Hledání webů. Jinak nemusíš nic."
+    ]
+  },
+  {
     "verze": "2026.12.31.2",
     "nazev": "Skupiny webů, hlídání úloh a připojení AI agentů",
     "novinky": [

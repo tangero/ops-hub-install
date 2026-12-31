@@ -790,7 +790,7 @@ async function load() {
     $("#groupLegend").hidden = !siteGroups.length;
     labelColumns($("#matrix"));
     $("#matrix").hidden = !o.projects.length;
-    if (!o.projects.length) $("#meta").textContent = siteList ? "Zatím nehlídám žádný web." : "Zatím žádná data. Weby se načtou do 15 minut od nasazení.";
+    if (!o.projects.length) $("#meta").textContent = siteList && !siteList.file ? "Zatím nehlídám žádný web." : "Zatím žádná data. Weby se načtou do 15 minut od nasazení.";
     explain();
     $("#jobs").replaceChildren(
       "Úlohy hubu: ",

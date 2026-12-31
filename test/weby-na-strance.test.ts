@@ -56,21 +56,19 @@ it("odebraný web zmizí i s upozorněním, poslední také", async () => {
   expect(await open()).toBe(0);
   expect((await post({ revision: 2, remove: "example.com" })).status).toBe(404);
 });
-it("mění jen správce ze stejného původu a jen v hubu se seznamem v D1", async () => {
+it("mění jen správce ze stejného původu", async () => {
   const add = { revision: 0, add: "example.com" };
   expect((await post(add, READ)).status).toBe(403);
   expect((await post(add, "x")).status).toBe(403);
   expect((await post(add, WRITE, null, { origin: "https://jinde.example" })).status).toBe(403);
-  expect((await post(add, WRITE, "github")).status).toBe(405);
-  expect((await post(add, WRITE, "weby:\n  - name: a.cz\n")).status).toBe(405);
-  expect((await get("/v1/monitoring", "github")).sites).toBeNull();
+  for (const sites of ["github", "weby:\n  - name: a.cz\n"]) expect((await post(add, READ, sites)).status).toBe(403);
   expect((await env.DB.prepare("SELECT 1 FROM site_list").all()).results).toEqual([]);
 });
 it("stará karta nic nepřepíše a stejný web nejde přidat dvakrát", async () => {
   await post({ revision: 0, add: "example.com" });
   expect((await post({ revision: 0, add: "example.org" })).status).toBe(409);
   for (const same of ["example.com", "www.example.com", "https://example.com/"])
-    expect((await (await post({ revision: 1, add: same })).json() as { error: string }).error).toContain("už v seznamu je");
+    expect((await (await post({ revision: 1, add: same })).json() as { error: string }).error).toContain("už hub hlídá");
   expect((await post({ revision: 1, add: "example.net" })).status).toBe(200);
   expect((await active()).sort()).toEqual(["example.com", "example.net"]);
   expect((await post({ revision: 2 })).status).toBe(400);

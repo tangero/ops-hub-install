@@ -24,7 +24,7 @@ export interface Env {
   MCP_PROJECTS?: string; // seznam ID nebo * pro aktivní weby, účty jen u nákladů
   MCP_SCOPES?: string; // doplňková čtení pro MCP_TOKEN, agenti přes OAuth mají vlastní výběr
   MCP_OAUTH?: string; // 0 vypne připojování agentů i jejich dosavadní přístupy
-  CF_TOKEN?: string; // kopie z tlačítka: jeden klíč pro čtení účtu, zón i analytiky
+  CF_TOKEN?: string; // jeden klíč pro čtení účtu, zón i analytiky; po instalaci z terminálu ho nahrazují samostatné klíče
   CF_USAGE_TOKEN?: string;
   CF_CONFIG?: string;
   AMBERSIGHT_ACCOUNT?: string;
@@ -41,6 +41,9 @@ export interface Env {
   CF_BILLING_TOKEN?: string;
   VERCEL_BILLING_TEAM?: string;
   VERCEL_BILLING_TOKEN?: string;
+  VERCEL_CLIENT_ID?: string; // vlastní integrace Vercelu jen pro čtení projektů, klíč na hodinu si hub vyžádá
+  VERCEL_CLIENT_SECRET?: string;
+  VERCEL_INSTALLATION?: string; // icfg_…
   RAILWAY_WORKSPACE?: string;
   RAILWAY_VIEW_TOKEN?: string;
   RAILWAY_BUDGET_USD?: string;
