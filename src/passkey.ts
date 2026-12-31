@@ -228,6 +228,9 @@ async function register(req: Request, env: Env, body: Body, now: number) {
   if (replace) statements.push(
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM passkeys"),
+    // Kdo se dostal k ztracenému zařízení, mohl připojit i vlastního agenta.
+    env.DB.prepare("DELETE FROM mcp_tokens"),
+    env.DB.prepare("DELETE FROM mcp_grants"),
     env.DB.prepare("UPDATE passkey_secret SET secret=? WHERE id=1").bind(random(32)),
     env.DB.prepare("UPDATE passkey_codes SET used_at=? WHERE used_at IS NULL").bind(now),
   );

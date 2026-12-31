@@ -127,6 +127,7 @@ beforeEach(() => {
     "scripts/konfigurace.mjs",
     "src/registry.ts",
     "src/check-id.ts",
+    "src/page-text.ts",
     "src/redact.ts",
     "src/web-probe.ts",
     "src/http.ts",

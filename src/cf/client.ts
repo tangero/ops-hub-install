@@ -28,11 +28,14 @@ type Result = {
   result_info?: { total_pages?: number; total_count?: number; page?: number; per_page?: number };
 };
 const incomplete = () => new Error("Cloudflare vrátil neúplná data.");
-export function cfClient(token: string, accountId: string) {
+export class OutOfRequests extends Error {}
+/** `limit` je pro čtení, na které čeká něco důležitějšího: společný počet požadavků, velikost odpovědi a přerušení. */
+export function cfClient(token: string, accountId: string, limit?: { signal: AbortSignal; left: number; max: number }) {
   const headers = { authorization: "Bearer " + token.trim(), "content-type": "application/json" };
   const path = (p: string) => root + (/^\/(?:zones|accounts)[/?]/.test(p) ? p : "/accounts/" + accountId + p);
   const read = async (p: string) => {
-    const body = (await remoteJson(path(p), { headers })) as Result;
+    if (limit && limit.left-- <= 0) throw new OutOfRequests();
+    const body = (await remoteJson(path(p), { headers, signal: limit?.signal }, limit?.max)) as Result;
     if (body?.success !== true || body.result == null) throw incomplete();
     return body;
   };

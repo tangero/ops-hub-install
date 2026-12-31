@@ -26,6 +26,8 @@ export async function cleanup(env: Env, now: Date) {
     db.prepare("DELETE FROM admin_events WHERE at < ?").bind(year),
     db.prepare("DELETE FROM sessions WHERE expires_at<=?").bind(+now),
     db.prepare("DELETE FROM passkey_used WHERE expires_at<=?").bind(+now),
+    db.prepare("DELETE FROM mcp_tokens WHERE expires_at<=?").bind(+now),
+    db.prepare("DELETE FROM mcp_grants WHERE expires_at<=? OR NOT EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.grant_id=mcp_grants.id)").bind(+now),
     // Platí i v den, kdy se Google vůbec neozve nebo už chybí pověření.
     db.prepare(`DELETE FROM top_items WHERE kind NOT IN ('query','page')
       OR (kind='query' AND (?=0 OR week<?)) OR (kind='page' AND (?=0 OR week<?))

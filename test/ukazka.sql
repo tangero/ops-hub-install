@@ -2,6 +2,8 @@ INSERT INTO projects(id,name,repo,level,tier,url,ga4_property,updated_at) VALUES
 ('a','obchod.example.org','obchod',2,'weby','https://obchod.example.org/',NULL,'2026-12-29T11:00:00.000Z'),
 ('b','magazin.example.org','magazin',1,'weby','https://magazin.example.org/','123456','2026-12-29T11:00:00.000Z'),
 ('c','klub.example.org','klub',1,'weby','https://klub.example.org/',NULL,'2026-12-29T11:00:00.000Z');
+-- Smyšlené weby mají společnou doménu, v ukázce ale zůstávají samostatné.
+INSERT INTO site_group_members(project_id,group_id) SELECT id,NULL FROM projects;
 INSERT INTO checks_current(project_id,check_id,area,source,state,message,value,unit,observed_at,changed_at,written_at)
 SELECT id,'web.uptime','web','hub-web',CASE WHEN id='a' THEN 'fail' ELSE 'ok' END,CASE WHEN id='a' THEN 'HTTP 503' ELSE 'HTTP 200' END,178,'ms','2026-12-29T13:15:00.000Z','2026-12-29T13:15:00.000Z','2026-12-29T13:15:00.000Z' FROM projects;
 INSERT INTO checks_current(project_id,check_id,area,source,state,message,value,unit,observed_at,changed_at,written_at)

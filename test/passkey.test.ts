@@ -259,8 +259,13 @@ it("obnova vyžaduje samostatný kód a platné nové zařízení, starý přís
   expect((await call("/v1/passkey/register", {...fresh, publicKey:swapped.publicKey})).ok).toBe(false);
   expect((await call("/v1/overview",undefined,{cookie})).ok).toBe(true);
   expect((await signIn(a)).ok).toBe(true);
+  await env.DB.prepare(
+    "INSERT INTO mcp_grants(id,client_id,client_name,redirect_uri,resource,scopes,projects,created_at,expires_at) VALUES('g','c','Agent','https://a.example.com/',?,'hub:status','*',0,9e15)",
+  ).bind(base + "/v1/mcp").run();
   const reset = await call("/v1/passkey/register", fresh);
   expect(reset.status).toBe(200);
+  // Agenta mohl připojit ten, komu ztracené zařízení padlo do rukou.
+  expect(await env.DB.prepare("SELECT count(*) n FROM mcp_grants").first()).toEqual({ n: 0 });
   expect((await call("/v1/overview",undefined,{cookie})).status).toBe(401);
   expect((await signIn(a)).ok).toBe(false);
   expect((await call("/v1/passkey/register", wait, {cookie})).ok).toBe(false);

@@ -153,7 +153,7 @@ export interface SampleGuard {
 type Scope =
   | { column: "ga4_property" | "matomo_site_id" | "gsc_property" | "ai_scope" | "scope"; key: string | null }
   | { column: "repo"; key: string | null; definitionScope?: string }
-  | { column: "url"; key: string | null; health?: string | null };
+  | { column: "url"; key: string | null; health?: string | null; text?: string | null };
 
 export interface ApplyResult {
   written: number;
@@ -185,6 +185,8 @@ export async function applyReport(
     measuredAt = "",
     retryReading = false,
     pushHash = "",
+    // Otisk tajné adresy pravidelné úlohy. Ověří se ve stejné dávce jako klíč webu.
+    jobHash = "",
     scope = undefined as Scope | undefined,
     onSample = undefined as ((guard: SampleGuard) => D1PreparedStatement[]) | undefined,
   } = {},
@@ -221,9 +223,9 @@ export async function applyReport(
   if (scope) {
     // Identifikátor sloupce je zvolen konektorem, hodnota z registru je jen parametr.
     const web = scope.column === "url" && "health" in scope;
-    allowed.sql += ` AND EXISTS (SELECT 1 FROM projects p WHERE p.id=? AND p.active=1 AND p.${scope.column} IS ?${web ? " AND p.health_url IS ?" : ""})`;
+    allowed.sql += ` AND EXISTS (SELECT 1 FROM projects p WHERE p.id=? AND p.active=1 AND p.${scope.column} IS ?${web ? " AND p.health_url IS ? AND p.expected_text IS ?" : ""})`;
     allowed.args.push(report.project, scope.key);
-    if (web) allowed.args.push(scope.health ?? null);
+    if (web) allowed.args.push(scope.health ?? null, scope.text ?? null);
     if (scope.column === "repo" && scope.definitionScope) {
       allowed.sql += " AND EXISTS (SELECT 1 FROM definition_scope WHERE id=1 AND selection=?)";
       allowed.args.push(scope.definitionScope);
@@ -231,10 +233,11 @@ export async function applyReport(
   }
   // Klíč mezitím mohl správce vyměnit nebo web vyřadit. Stav i odpověď
   // odvozujeme ze stejné dávky jako všechny zápisy včetně denních metrik.
-  const authorized = "EXISTS(SELECT 1 FROM push_tokens t WHERE t.project_id=? AND t.token_sha256=?)";
+  const authorized = `EXISTS(SELECT 1 FROM ${jobHash ? "watched_jobs" : "push_tokens"} t WHERE t.project_id=? AND t.token_sha256=?)`;
   const active = "EXISTS(SELECT 1 FROM projects p WHERE p.id=? AND p.scope='web' AND p.active=1)";
-  const credentials = [report.project, pushHash, report.project];
-  if (pushHash) {
+  const secret = pushHash || jobHash;
+  const credentials = [report.project, secret, report.project];
+  if (secret) {
     allowed.sql += ` AND ${authorized} AND ${active}`;
     allowed.args.push(...credentials);
   }
@@ -249,7 +252,7 @@ export async function applyReport(
     : allowed;
   const checkGuard = push ? allowed : guard;
   const stmts = [...before, ...(onSample?.(guard) ?? [])];
-  if (pushHash)
+  if (secret)
     stmts.push(
       db
         .prepare(`SELECT CASE WHEN NOT ${authorized} THEN 401 WHEN NOT ${active} THEN 404 END rejected`)
@@ -371,7 +374,7 @@ export async function applyReport(
   if (holdRecovery && report.checks.length)
     stmts.push(db.prepare("SELECT check_id,state FROM checks_current WHERE project_id=?").bind(report.project));
   const applied = await db.batch(stmts);
-  if (pushHash) {
+  if (secret) {
     const { rejected } = applied[initial - 1].results[0] as unknown as { rejected: 401 | 404 | null };
     if (rejected) return { written: 0, transitions: 0, rejected };
   }

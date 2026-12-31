@@ -22,7 +22,8 @@ export interface Env {
   ACCESS_OWNER_ONLY?: string; // i pro čtení přes Access vyžaduje identitu vlastníka
   MCP_TOKEN?: string;
   MCP_PROJECTS?: string; // seznam ID nebo * pro aktivní weby, účty jen u nákladů
-  MCP_SCOPES?: string; // doplňková čtení pro MCP
+  MCP_SCOPES?: string; // doplňková čtení pro MCP_TOKEN, agenti přes OAuth mají vlastní výběr
+  MCP_OAUTH?: string; // 0 vypne připojování agentů i jejich dosavadní přístupy
   CF_TOKEN?: string; // kopie z tlačítka: jeden klíč pro čtení účtu, zón i analytiky
   CF_USAGE_TOKEN?: string;
   CF_CONFIG?: string;

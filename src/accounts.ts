@@ -55,7 +55,11 @@ export class RemoteHttpError extends Error {
 export async function remoteJson(url: string | URL, options: RequestInit = {}, max = 2_000_000): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(url.toString(), { ...options, redirect: "manual", signal: AbortSignal.timeout(15000) });
+    response = await fetch(url.toString(), {
+      ...options,
+      redirect: "manual",
+      signal: AbortSignal.any([AbortSignal.timeout(15000), ...(options.signal ? [options.signal] : [])]),
+    });
   } catch {
     throw new Error("Spojení se službou selhalo.");
   }

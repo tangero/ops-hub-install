@@ -1,5 +1,6 @@
 import { parse } from "yaml";
 import { reservedCheck } from "./check-id.ts";
+import { plain } from "./page-text.ts";
 
 export interface RegistrySource {
   id: string;
@@ -29,6 +30,8 @@ export interface RegistryProject {
   gsc_property: string | null;
   ga4_property: string | null;
   matomo_site_id: string | null;
+  expected_text: string | null;
+  slow_ms: number | null;
   sources: RegistrySource[];
   sestaveni?: BuildEvidence[];
 }
@@ -41,6 +44,20 @@ export function slug(name: string): string {
     .replace(/\.(cz|com|eu|org|net)$/, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+/** Očekávaný text a mez pomalé odezvy. Stejná pravidla platí pro soubor i pro formulář na stránce. */
+export function pageRules(o: {
+  expected_text?: unknown;
+  slow_seconds?: unknown;
+}): { error: string } | Pick<RegistryProject, "expected_text" | "slow_ms"> {
+  const { expected_text: text = null, slow_seconds: slow = null } = o;
+  if (text !== null && (typeof text !== "string" || !plain(text) || text.trim().length > 100 || /\p{Cc}/u.test(text.trim())))
+    return { error: "Očekávaný text musí mít 1 až 100 znaků na jednom řádku. Číslo dej v souboru do uvozovek." };
+  // Na odpověď hub čeká 10 sekund, delší mez by se nikdy neuplatnila.
+  if (slow !== null && (typeof slow !== "number" || !(slow >= 1 && slow <= 9)))
+    return { error: "Mez pomalé odezvy musí být 1 až 9 sekund. Na odpověď hub čeká nejvýš 10 sekund." };
+  return { expected_text: text === null ? null : text.trim(), slow_ms: slow === null ? null : Math.round(slow * 1000) };
 }
 
 /**
@@ -58,7 +75,7 @@ export function parseInventory(text: string): RegistryProject[] {
 }
 
 const SITE_TEXT = ["name", "id", "url", "health_url", "admin_url", "repo"];
-const SITE_KEYS = [...SITE_TEXT, "gsc_property", "ga4_property", "matomo_site_id", "sources", "sestaveni"];
+const SITE_KEYS = [...SITE_TEXT, "gsc_property", "ga4_property", "matomo_site_id", "expected_text", "slow_seconds", "sources", "sestaveni"];
 
 function buildEvidence(input: unknown, fail: (why: string) => Error): BuildEvidence[] {
   if (!Array.isArray(input) || input.length > 100) throw fail("sestaveni musí být seznam do 100 položek");
@@ -185,6 +202,8 @@ function toProjects(inv: Record<string, unknown>, file: string): RegistryProject
           "gsc_property",
           "ga4_property",
           "matomo_site_id",
+          "expected_text",
+          "slow_seconds",
           "sources",
           "monitors",
         ];
@@ -266,18 +285,24 @@ function toProjects(inv: Record<string, unknown>, file: string): RegistryProject
       if (ga4 && matomo)
         throw new Error(`${file}: ${id}: návštěvnost jen z jednoho zdroje, ga4_property nebo matomo_site_id`);
       if (ga4 && !/^\d+$/.test(ga4)) throw new Error(`${file}: ${id}: ga4_property je číselné ID property, ne G-…`);
+      const rules = pageRules(ops ?? {});
+      if ("error" in rules) throw new Error(`${file}: ${id}: ${rules.error}`);
+      const url = https("url");
+      if (!url && (rules.expected_text || rules.slow_ms))
+        throw new Error(`${file}: ${id}: expected_text a slow_seconds potřebují url`);
       out.set(id, {
         id,
         name: e.name,
         repo: typeof e.repo === "string" ? e.repo : null,
         level: typeof ops?.level === "number" ? ops.level : 0,
         tier: section,
-        url: https("url"),
+        url,
         admin_url: https("admin_url"),
         health_url: https("health_url"),
         gsc_property: gsc,
         ga4_property: ga4,
         matomo_site_id: matomo,
+        ...rules,
         ...(file === "weby.yml" && ops?.sestaveni ? { sestaveni: ops.sestaveni as BuildEvidence[] } : {}),
         sources,
       });
@@ -304,12 +329,13 @@ export async function syncRegistry(
     stmts.push(
       db
         .prepare(
-          `INSERT INTO projects (id, name, repo, level, tier, url, admin_url, health_url, gsc_property, ga4_property, matomo_site_id, active, updated_at,ai_scope)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?,?)
+          `INSERT INTO projects (id, name, repo, level, tier, url, admin_url, health_url, gsc_property, ga4_property, matomo_site_id, expected_text, slow_ms, active, updated_at,ai_scope)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?,?)
            ON CONFLICT (id) DO UPDATE SET name = excluded.name, repo = excluded.repo, level = excluded.level,
              tier = excluded.tier, url = excluded.url, admin_url = excluded.admin_url, health_url = excluded.health_url,
              gsc_property = excluded.gsc_property, ga4_property = excluded.ga4_property,
-             matomo_site_id = excluded.matomo_site_id, active = 1,
+             matomo_site_id = excluded.matomo_site_id, expected_text = excluded.expected_text,
+             slow_ms = excluded.slow_ms, active = 1,
              updated_at = excluded.updated_at,ai_scope=excluded.ai_scope`,
         )
         .bind(
@@ -324,6 +350,8 @@ export async function syncRegistry(
           p.gsc_property,
           p.ga4_property,
           p.matomo_site_id,
+          p.expected_text,
+          p.slow_ms,
           nowIso,
           scopeKey(p.url, scopes.get(p.id)),
         ),

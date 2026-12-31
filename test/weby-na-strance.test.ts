@@ -197,3 +197,39 @@ it("selhání zápisu seznamu vrátí i odvolání oprávnění a auditní stopu
     expect(await db.prepare("SELECT 1 FROM " + table).first()).toBeNull();
   expect(await db.prepare("SELECT 1 FROM push_tokens").first()).toBeTruthy();
 });
+
+it("víc webů přidá jedním zápisem, známé přeskočí a při překlepu neuloží nic", async () => {
+  await post({ revision: 0, add: "a.cz" });
+  urls.length = 0;
+  const wrong = await post({ revision: 1, add: ["b.cz", "http://c.cz", "nic"] });
+  expect(wrong.status).toBe(400);
+  expect(((await wrong.json()) as { error: string }).error).toMatch(/http:\/\/c\.cz:.*nic:/);
+  const r = await post({ revision: 1, add: ["www.a.cz", "b.cz", "https://b.cz/", "c.cz"] });
+  expect(await r.json()).toMatchObject({ ids: ["b.cz", "c.cz"], skipped: ["www.a.cz"], active: true, sites: { revision: 2 } });
+  expect(await active()).toEqual(["a.cz", "b.cz", "c.cz"]);
+  // Víc webů najednou měří až cron.
+  expect(urls).toEqual([]);
+  expect((await post({ revision: 2, add: ["a.cz", "b.cz"] })).status).toBe(409);
+  expect((await post({ revision: 2, add: [] })).status).toBe(400);
+  expect((await post({ revision: 2, add: Array.from({ length: 51 }, (_, i) => `w${i}.cz`) })).status).toBe(400);
+});
+it("hromadné přidání nepřekročí počet, který tarif Free změří v jednom běhu", async () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `w${i}.cz`);
+  const over = await post({ revision: 0, add: many(26) });
+  expect(over.status).toBe(409);
+  expect(((await over.json()) as { error: string }).error).toContain("jen do 25");
+  expect((await post({ revision: 0, add: many(25) })).status).toBe(200);
+  expect((await post({ revision: 1, add: "dalsi.cz" })).status).toBe(200);
+});
+it("stejná adresa dvakrát v seznamu je jeden web a změří se hned", async () => {
+  const r = await post({ revision: 0, add: ["https://a.cz/", "a.cz"] });
+  expect(await r.json()).toMatchObject({ ids: ["a.cz"], skipped: [] });
+  expect(urls).toEqual(["https://a.cz/"]);
+});
+it("hromadně přidaný vyřazený web dostane nové id", async () => {
+  await post({ revision: 0, add: "a.cz" });
+  await post({ revision: 1, remove: "a.cz", retire: true });
+  const { ids } = (await (await post({ revision: 2, add: ["a.cz", "b.cz"] })).json()) as { ids: string[] };
+  expect(ids[0]).toMatch(/^a\.cz-r[0-9a-f]{16}$/);
+  expect(ids[1]).toBe("b.cz");
+});

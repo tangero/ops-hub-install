@@ -1,4 +1,5 @@
 import { REFUSED } from "./domains";
+import { jobMessage } from "./jobs";
 import type { CheckState } from "./types";
 
 interface SourceRow {
@@ -11,23 +12,24 @@ interface SourceRow {
   failures: number;
   last_error: string | null;
   silent_state: CheckState | null;
+  job: string | null;
 }
 
 /**
  * Ticho po zdrojích (SPEC §6): čas vzorku + 2 × interval < now → syntetická kontrola
  * `<source>:silent` ve stavu fail. Zdroj, který nikdy nic neposlal, dostane dvě období od registrace.
- * Zapisuje jen při změně stavu.
+ * Zapisuje jen při změně stavu. Se `source` posoudí jen tento zdroj.
  */
-export async function checkSilence(db: D1Database, now: Date): Promise<number> {
+export async function checkSilence(db: D1Database, now: Date, source?: string): Promise<number> {
   const nowIso = now.toISOString();
-  const { results } = await db
-    .prepare(
-      `SELECT s.project_id, s.source, s.interval_min, s.last_seen_at, s.last_sample_at, s.registered_at, s.failures, s.last_error, c.state AS silent_state
+  const query = db.prepare(
+      `SELECT s.project_id, s.source, s.interval_min, s.last_seen_at, s.last_sample_at, s.registered_at, s.failures, s.last_error, c.state AS silent_state, j.name AS job
        FROM sources s
        JOIN projects p ON p.id = s.project_id AND p.active = 1
-       LEFT JOIN checks_current c ON c.project_id = s.project_id AND c.check_id = s.source || ':silent' WHERE s.source NOT IN (SELECT source FROM paused_sources)`,
-    )
-    .all<SourceRow>();
+       LEFT JOIN checks_current c ON c.project_id = s.project_id AND c.check_id = s.source || ':silent'
+       LEFT JOIN watched_jobs j ON j.id = s.source WHERE s.source NOT IN (SELECT source FROM paused_sources)${source ? " AND s.source=?" : ""}`,
+  );
+  const { results } = await (source ? query.bind(source) : query).all<SourceRow>();
   const updates: D1PreparedStatement[] = [];
   for (const s of results) {
     let state: CheckState;
@@ -58,6 +60,7 @@ export async function checkSilence(db: D1Database, now: Date): Promise<number> {
       message = "zdroj posílá";
     }
     if (state === s.silent_state) continue;
+    if (s.job) message = jobMessage(s.job, s.interval_min, state, !!s.last_seen_at);
     const checkId = `${s.source}:silent`;
     // Mezi načtením a dávkou mohl zdroj zaniknout, změnit interval nebo dodat nový vzorek.
     updates.push(
@@ -65,7 +68,7 @@ export async function checkSilence(db: D1Database, now: Date): Promise<number> {
         .prepare(
           `INSERT INTO checks_current
            (project_id, check_id, source, area, state, message, observed_at, changed_at, written_at)
-         SELECT ?, ?, 'hub', 'ticho', ?, ?, ?, ?, ?
+         SELECT ?, ?, 'hub', ?, ?, ?, ?, ?, ?
          WHERE EXISTS (
            SELECT 1 FROM sources s JOIN projects p ON p.id=s.project_id AND p.active=1
            WHERE s.project_id=? AND s.source=? AND s.interval_min=?
@@ -79,6 +82,7 @@ export async function checkSilence(db: D1Database, now: Date): Promise<number> {
         .bind(
           s.project_id,
           checkId,
+          s.job ? "úlohy" : "ticho",
           state,
           message,
           nowIso,
@@ -94,6 +98,7 @@ export async function checkSilence(db: D1Database, now: Date): Promise<number> {
         ),
     );
   }
+  if (source) return updates.length ? (await db.batch(updates)).reduce((n, r) => n + r.meta.changes, 0) : 0;
   // Lhůta i nový vzorek se posoudí v téže transakci jako zápis. Při tichu
   // celého zdroje stačí jeho stávající upozornění. Jednotlivé dřívější mezery
   // však ukončí až jejich vlastní čerstvé výsledky.

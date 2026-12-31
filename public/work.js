@@ -1020,8 +1020,7 @@ async function showFinding(id, list, saved = false, draft = null) {
     if (requestId !== n || !panel.open) return;
     $("#inspectorTitle").textContent = label(f);
     const e = f.evidence,
-      g = f.guidance,
-      d = f.prior_deploy;
+      g = f.guidance;
     const advisory = f.kind === "advisory";
     const advice = el(
       "div",
@@ -1109,15 +1108,7 @@ async function showFinding(id, list, saved = false, draft = null) {
         ["Nahlášená verze", f.deployed_sha],
         ["Nahlášeno", f.deployed_at && when(f.deployed_at)],
       ]),
-      d
-        ? paragraph(
-            "Před začátkem potíží proběhlo nasazení " +
-              (d.revision || d.version) +
-              " dne " +
-              when(d.at) +
-              ". Časová souvislost sama o sobě nedokazuje příčinu.",
-          )
-        : "",
+      f.deploy ? paragraph(f.deploy) : "",
       preview(brief),
       advisory && !f.gap_since && !f.closed_at && !f.archived_at ? repairGuide(f, repairOwner) : "",
       advisory && !f.closed_at && !f.archived_at ? localQuestions.show(f) : "",
@@ -1140,9 +1131,15 @@ async function showFinding(id, list, saved = false, draft = null) {
   }
 }
 
-/** Seznam webů se na stránce mění jen v hubu, který ho má v D1, a jen správci. */
+/** Seznam webů se na stránce mění jen v hubu, který ho má v D1. Skupiny i seznam mění jen správce. */
 function showSiteTools() {
-  $("#addSite").hidden = !siteList || !writable;
+  $("#connectAgent").hidden = !writable;
+  // Skupiny a úlohy jsou v D1 u všech druhů hubu, i když je seznam webů jinde.
+  const groupable = projectCount > 1;
+  $("#addSite").hidden = !writable || (!siteList && !projectCount);
+  $("#openAdd").hidden = !siteList;
+  $("#editGroups").hidden = !groupable;
+  $("#editJobs").hidden = !projectCount;
   $("#editSites").hidden = !writable || !(siteList?.items.length || siteList?.paused?.length);
   showAlerts();
 }
@@ -1229,42 +1226,6 @@ async function changeSites(change) {
   siteList = result.sites;
   return result;
 }
-$("#addSite").onsubmit = async (e) => {
-  e.preventDefault();
-  const input = $("#newSite"),
-    submit = $("#addSite .primary");
-  submit.disabled = true;
-  siteResult("Přidávám web…");
-  try {
-    const { id, active } = await changeSites({ add: input.value });
-    const name = siteList.items.find((s) => s.id === id)?.name ?? id;
-    input.value = "";
-    if (!active) siteResult(name + " je uložený, hlídat se začne do 15 minut.");
-    else {
-      siteResult(name + " je přidaný, měřím ho…");
-      // Měření běží na serveru až po odpovědi a trvá nejvýš dvakrát 10 sekund.
-      for (let i = 0; i < 9; i++) {
-        await load();
-        // Web mohl správce během měření zase odebrat, jeho potvrzení nepřepisujeme.
-        if (!siteList?.items.some((s) => s.id === id)) return;
-        if (shown.find((p) => p.id === id)?.cells.web) break;
-        await new Promise((done) => setTimeout(done, 2500));
-      }
-      const cell = shown.find((p) => p.id === id)?.cells.web;
-      siteResult(
-        cell
-          ? name + " hlídám. První výsledek: " + STATE[cell.state] + "."
-          : name + " je přidaný. Výsledek měření se ukáže do 15 minut.",
-        cell?.state === "fail",
-      );
-    }
-  } catch (err) {
-    siteResult(err.message, true);
-    if (err.status === 409) load();
-  } finally {
-    submit.disabled = false;
-  }
-};
 function showSiteList(error = "") {
   const row = (s, paused) => {
     const li = el("li", {}, s.name + (paused ? " · pozastaveno" : ""));
@@ -1289,6 +1250,11 @@ function showSiteList(error = "") {
       ask.replaceWith(sure);
       sure.focus();
     });
+    if (!paused) {
+      const rules = button("Text a rychlost", () => showSiteRules(s));
+      rules.setAttribute("aria-label", "Text a rychlost, " + s.name);
+      li.append(rules);
+    }
     li.append(pause, ask);
     return li;
   };
@@ -1306,6 +1272,69 @@ function showSiteList(error = "") {
 }
 $("#editSites").onclick = () => showSiteList();
 
+/** Očekávaný text a mez pomalé odezvy jednoho webu. */
+function showSiteRules(s) {
+  const text = el("input", {
+    id: "expectedText", maxlength: "100", autocomplete: "off", value: s.expected_text ?? "", "aria-describedby": "expectedTextHint",
+  });
+  const slow = el("input", {
+    id: "slowSeconds", type: "number", min: "1", max: "9", step: "0.1", placeholder: "5", value: s.slow_seconds ?? "", "aria-describedby": "slowSecondsHint",
+  });
+  const error = el("p", { class: "err", role: "alert" }),
+    submit = el("button", { class: "primary" }, "Uložit");
+  const form = el(
+    "form",
+    { class: "edit", id: "siteRules" },
+    el("label", { for: "expectedText" }, "Text, který na stránce nesmí chybět"),
+    text,
+    el("span", { class: "hint", id: "expectedTextHint" },
+      "Nepovinné. Opiš kousek textu, který vidí každý návštěvník, třeba nadpis. Na velikosti písmen nezáleží. Hub hledá v prvních 64 KB stránky a text, který doplní až skript v prohlížeči, nenajde. Když text zmizí, přijde upozornění."),
+    el("label", { for: "slowSeconds" }, "Pomalá odpověď je delší než (sekund)"),
+    slow,
+    el("span", { class: "hint", id: "slowSecondsHint" },
+      "1 až 9 sekund, prázdné pole znamená 5. Dvě pomalé odpovědi po sobě jsou varování, po hodině přijde upozornění."),
+    error,
+    submit,
+  );
+  const mine = showPanel("Text a rychlost · " + s.name, button("Zpět na správu webů", () => showSiteList(), "link"), form);
+  text.focus();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    error.textContent = "";
+    const wanted = text.value.trim();
+    try {
+      const { active } = await changeSites({ set: s.id, expected_text: wanted, slow_seconds: slow.value ? Number(slow.value) : null });
+      if (mine === requestId) panel.close();
+      siteResult(s.name + ": nastavení je uložené.");
+      // Beze změny textu by se ukázal výsledek staršího měření.
+      if (wanted && active && wanted !== s.expected_text) await textResult(s, wanted);
+      load();
+    } catch (err) {
+      if (mine === requestId) error.textContent = err.message;
+      else siteResult(err.message, true);
+      if (err.status === 409) load();
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+/** Měření běží na serveru až po odpovědi. Správce se hned dozví, jestli text opsal správně. */
+async function textResult(s, wanted) {
+  siteResult(s.name + ": nastavení je uložené, hledám text na stránce…");
+  for (let i = 0; i < 9; i++) {
+    await new Promise((done) => setTimeout(done, i ? 2500 : 700));
+    const detail = await api("/v1/projects/" + encodeURIComponent(s.id)).catch(() => null);
+    // Mezitím uložená jiná změna má vlastní hlášení.
+    if (siteList?.items.find((x) => x.id === s.id)?.expected_text !== wanted) return;
+    const state = detail?.checks.find((c) => c.check_id === "hub.web.text")?.state;
+    if (state === "ok") return siteResult(s.name + ": text na stránce je, hlídám ho.");
+    if (state === "fail")
+      return siteResult(s.name + ": tenhle text na stránce není. Oprav ho ve Správě webů, jinak přijde upozornění.", true);
+  }
+  siteResult(s.name + ": text se zatím nepodařilo ověřit, stránka nejspíš neodpovídá. Zkusím to znovu do 15 minut.", true);
+}
+
 $("#siteFilter").onclick = () => {
   onlySite = null;
   renderFindings();
@@ -1317,6 +1346,7 @@ panel.addEventListener("close", () => {
   requestId++;
   content.replaceChildren();
 });
+/** Agenti připojení přes MCP. Název si volí sám agent, proto je v uvozovkách a vedle něj adresa. */
 $("#access").onclick = () => {
   const input = el("input", { type: "password", autocomplete: "off", required: "" });
   const form = el(
@@ -1337,11 +1367,14 @@ $("#access").onclick = () => {
   };
   const devices = el("div", { id: "devices" });
   const byKey = el("div", {}, paragraph("Klíč zůstane v paměti této stránky do jejího zavření nebo obnovení."), form);
+  const agents = el("div", { class: "agents" });
   showDevices(devices, byKey);
+  if (writable) showAgents(agents);
   showPanel(
     "Přístup k hubu",
     paragraph(writable ? "Můžeš zapisovat změny nálezů ve vlastní databázi." : "Používáš přístup jen pro čtení."),
     devices,
+    agents,
     byKey,
     accessKey
       ? button("Zapomenout klíč", () => {

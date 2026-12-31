@@ -21,7 +21,7 @@ const intro = `<section id="demo" aria-label="Místní ukázka">
    <div role="status">Na kartě K řešení začni nálezem Dostupnost webu. Pak vyzkoušej, co se stane při chybějícím měření a po opravě.</div>
  </section>`;
 const css = `
-#access,#login {display:none!important}
+#access,#connectAgent,#addSite,#login {display:none!important}
 #demo {margin:16px 0 0;padding:14px 18px;background:#eef7f7;border:1px solid #b5d5d4;border-radius:10px;color:#234654;font-size:14px}
 #demo strong {color:#06545c}
 #demo .sim,#demo [role=group]{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -50,10 +50,15 @@ function assets() {
     ["/hub.css", ["text/css", read("public/hub.css") + css]],
     ["/app.js", ["text/javascript", read("public/app.js")]],
     ["/questions.js", ["text/javascript", read("public/questions.js")]],
+    ["/passkey-zarizeni.js", ["text/javascript", read("public/passkey-zarizeni.js")]],
     ["/passkey.js", ["text/javascript", read("public/passkey.js")]],
     ["/releases.js", ["text/javascript", read("public/releases.js")]],
+    ["/pridat.js", ["text/javascript", read("public/pridat.js")]],
+    ["/skupiny.js", ["text/javascript", read("public/skupiny.js")]],
+    ["/ulohy.js", ["text/javascript", read("public/ulohy.js")]],
     ["/costs.js", ["text/javascript", read("public/costs.js")]],
     ["/work.js", ["text/javascript", read("public/work.js")]],
+    ["/agenti.js", ["text/javascript", read("public/agenti.js")]],
     ["/ukazka.js", ["text/javascript", read("scripts/ukazka-klient.js")]],
   ]);
   const common = Object.fromEntries(

@@ -160,6 +160,8 @@ function recovery(current) {
     INSERT INTO sessions VALUES('otisk-relace','puvodni',4102444800000);
     INSERT INTO passkey_used VALUES('vyzva',4102444800000);
     INSERT INTO passkey_secret VALUES(1,'klic-vyzvy');
+    INSERT INTO mcp_grants VALUES('g','klient','Agent','https://agent.example.com/','https://hub.example.org/v1/mcp','hub:status','*',0,4102444800000,NULL);
+    INSERT INTO mcp_tokens VALUES('otisk-agenta','g','refresh',NULL,4102444800000,NULL);
     INSERT INTO passkey_codes VALUES('${"1".repeat(64)}','recovery','hub.example.org',4102444800000,NULL);
     INSERT INTO top_items VALUES('a','query','2026-12-21',1,'testovaci-dotaz',3,5);
     UPDATE findings SET note='odstranena-poznamka',revision=revision+1 WHERE id=1;
@@ -168,8 +170,14 @@ function recovery(current) {
     INSERT INTO site_list VALUES(1,'${list(names)}',1,'${at}');
     ${names.slice(1).map(id => `INSERT INTO projects(id,name,url,updated_at) VALUES('${id}','${id}.example.org','https://${id}.example.org/','${at}');
     INSERT INTO push_tokens VALUES('${id}','${id.repeat(64)}','${at}',NULL);`).join("\n")}`);
+  const job = (n) => "hub-job-" + String(n).repeat(12);
+  current.execute([1, 2, 3].map(n =>
+    `INSERT INTO watched_jobs VALUES('${job(n)}','a','Úloha ${n}',60,'${String(n + 6).repeat(64)}','${at}');`).join("\n"));
   current.dump(sql);
-  current.execute(`DELETE FROM sessions;
+  current.execute(`DELETE FROM watched_jobs WHERE id='${job(2)}';
+    UPDATE watched_jobs SET token_sha256='${"6".repeat(64)}' WHERE id='${job(3)}';
+    DELETE FROM sessions;
+    DELETE FROM mcp_grants;
     DELETE FROM passkeys WHERE id='puvodni';
     UPDATE passkey_codes SET used_at=1798599000000;
     INSERT INTO passkey_codes VALUES('${"2".repeat(64)}','setup','hub.example.org',4102444800000,1798599000000);
@@ -185,7 +193,7 @@ function recovery(current) {
   assert.equal(current.access("ulozit",file).status,1);
   const text = readFileSync(file,"utf8");
   for (const hidden of ["otisk-relace","klic-vyzvy","testovaci-dotaz","odstranena-poznamka","puvodni",
-    "verejny","example.org","a".repeat(64),"e".repeat(64),"f".repeat(64)])
+    "verejny","example.org","a".repeat(64),"e".repeat(64),"f".repeat(64),"7".repeat(64),"6".repeat(64)])
     assert.ok(!text.includes(hidden) && !saved.stdout.includes(hidden) && !saved.stderr.includes(hidden));
   const tag = JSON.parse(text).checksum.slice(0,16);
   const old = database("navrat-opravneni");
@@ -199,12 +207,14 @@ function recovery(current) {
   const result = old.access("uplatnit",file,"--potvrdit="+tag);
   assert.equal(result.status,0,result.stderr);
   const after = old.snapshot();
-  for (const table of ["sessions","passkey_used","passkey_secret","top_items","recovery_request"])
+  for (const table of ["sessions","passkey_used","passkey_secret","top_items","recovery_request","mcp_grants","mcp_tokens"])
     assert.equal(after[table].length,0,table);
   assert.equal(after.passkey_codes.length,2);
   assert.ok(after.passkey_codes.every(c => c.used_at || c.expires_at===0));
   assert.deepEqual(after.passkeys.map(p=>p.id),["ponechat"]);
   assert.deepEqual(after.push_tokens.map(p=>p.project_id),["e"]);
+  // Zrušená úloha se nevrátí, u vyměněné přestane platit stará adresa.
+  assert.deepEqual(after.watched_jobs.map(j=>[j.id,j.token_sha256]),[[job(1),"7".repeat(64)],[job(3),null]]);
   assert.deepEqual(after.retired_projects.map(p=>p.project_id),["c"]);
   assert.deepEqual(after.projects.filter(p=>p.active).map(p=>p.id).sort(),kept);
   assert.deepEqual(JSON.parse(after.site_list[0].body),JSON.parse(list(kept,["b"])));

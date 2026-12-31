@@ -1,6 +1,8 @@
 import { safeError } from "./redact";
+import { isJobCheck } from "./check-id";
 import { keyTitle } from "./keys";
 import { checkTitle, guidance } from "./guidance";
+import { alertDeploy, OUTAGE_CHECKS } from "./outage";
 import { sha256Hex } from "./auth";
 import { readJson, readText } from "./http";
 import type { Release } from "./release-format";
@@ -25,6 +27,8 @@ interface AlertRow {
   title: string | null;
   gap_since: string | null;
   evidence: string | null;
+  job: string | null;
+  deploy: string | null;
 }
 
 export interface Notification {
@@ -35,6 +39,8 @@ export interface Notification {
   findingId?: number;
   detail?: string;
   advice?: string;
+  /** Poslední nasazení před výpadkem, vlastní text hubu. */
+  deploy?: string;
 }
 
 /** Co poslat: nové alerty, připomínky po 24 h, návrat do ok (jen u alertů, o kterých už šla zpráva). */
@@ -47,9 +53,10 @@ export async function pendingNotifications(
 ): Promise<Notification[]> {
   const { results } = await db
     .prepare(
-      `SELECT a.id,a.project_id,a.check_id,a.opened_at,a.closed_at,a.muted_until,a.message,
+      `SELECT a.id,a.project_id,a.check_id,a.opened_at,a.closed_at,a.muted_until,a.message,a.deploy,
       coalesce(d.last_sent,CASE WHEN ?='email' THEN a.last_notified_at END) AS last_notified_at,
       d.remind_due,d.recovery_sent,f.id AS finding_id,f.source,f.title,f.gap_since,f.evidence,
+      (SELECT j.name FROM watched_jobs j WHERE j.id=substr(a.check_id,1,20)) AS job,
       EXISTS(SELECT 1 FROM alerts newer WHERE newer.project_id=a.project_id AND newer.check_id=a.check_id AND newer.id>a.id) recurred
     FROM enabled_alerts a LEFT JOIN deliveries d ON d.alert_id=a.id AND d.channel=?
     LEFT JOIN enabled_findings f ON f.project_id=a.project_id AND
@@ -68,8 +75,10 @@ export async function pendingNotifications(
   const out: Notification[] = [];
   for (const a of results) {
     if (!a.closed_at && a.muted_until && Date.parse(a.muted_until) > now.getTime()) continue;
-    const label = keyTitle(a.check_id) ?? `${a.project_id} · ${(a.title && a.title !== a.check_id && a.title) || checkTitle(a.check_id) || a.check_id}${a.check_id.endsWith(":silent") ? ` (${a.check_id.slice(0, -7)})` : ""}`;
+    // Název úlohy zadal správce hubu, není to text z webu.
+    const label = a.job ? `${a.project_id} · Úloha „${a.job}“` : keyTitle(a.check_id) ?? `${a.project_id} · ${(a.title && a.title !== a.check_id && a.title) || checkTitle(a.check_id) || a.check_id}${a.check_id.endsWith(":silent") ? ` (${a.check_id.slice(0, -7)})` : ""}`;
     const extra = a.message && a.message !== a.title ? ` · ${a.message}` : "";
+    const late = a.job ? " se neozvala včas" : "";
     let kind: Notification["kind"], summary: string;
     if (a.closed_at) {
       if (a.recovery_sent || !a.last_notified_at) continue;
@@ -79,13 +88,13 @@ export async function pendingNotifications(
         : `✅ ${label} je zase v pořádku`;
     } else if (!a.last_notified_at || a.remind_due) {
       kind = "open";
-      summary = `🔴 ${label}`;
+      summary = `🔴 ${label}${late}`;
     } else if (!a.check_id.startsWith("hub:missing:") && now.getTime() - Date.parse(a.last_notified_at) >= REMIND_AFTER_MS) {
       kind = "remind";
-      summary = `🔴 ${label} · od ${a.opened_at.slice(0, 16)}Z`;
+      summary = `🔴 ${label}${late} · od ${a.opened_at.slice(0, 16)}Z`;
     } else continue;
     if (kind !== "close" && a.gap_since) summary += " · čeká na nové měření";
-    const detail = kind === "open" && extra ? mailDetail(a.source, a.check_id, a.message) : "";
+    const detail = kind === "open" && extra && !a.job ? mailDetail(a.source, a.check_id, a.message) : "";
     out.push({
       alertId: a.id,
       kind,
@@ -95,6 +104,7 @@ export async function pendingNotifications(
       ...(detail ? { detail } : {}),
       // Rada je vlastní text hubu, nic z odpovědi webu v ní není.
       ...(kind === "open" ? { advice: guidance(a.source === "security" || a.check_id.startsWith("finding:") ? "security.alerts" : a.check_id, a.evidence ? JSON.parse(a.evidence) : undefined).action } : {}),
+      ...(kind === "open" && OUTAGE_CHECKS.includes(a.check_id) ? { deploy: alertDeploy(a.deploy, a.opened_at, now) } : {}),
     });
   }
   return out;
@@ -106,7 +116,7 @@ export const esc = (t: string) =>
 // Do e-mailu se dostanou jen popisy sestavené hubem. Volný text kontrol zdraví
 // a libovolná hlášení webů zůstávají uvnitř, včetně starších už uložených hlášení.
 export function mailDetail(source: string | null | undefined, id: string, message: string | null | undefined) {
-  if (!message || !source?.startsWith("hub-") || id === "web.health") return "";
+  if (!message || !(source?.startsWith("hub-") || isJobCheck(id)) || id === "web.health") return "";
   return safeError(message);
 }
 export function mailHome(url?: string) {
@@ -129,7 +139,7 @@ export function buildEmail(list: Notification[], hubUrl?: string): { subject: st
     .map((n) => {
       const title = esc(n.summary ?? safeError(n.text));
       const label = home && n.findingId ? `<a href="${home}#nalezy/${n.findingId}">${title}</a>` : title;
-      return `<li>${label}${n.detail ? " · " + esc(n.detail) : ""}${n.advice ? `<br><strong>Co udělat:</strong> ${esc(n.advice)}` : ""}</li>`;
+      return `<li>${label}${n.detail ? " · " + esc(n.detail) : ""}${n.deploy ? "<br>" + esc(n.deploy) : ""}${n.advice ? `<br><strong>Co udělat:</strong> ${esc(n.advice)}` : ""}</li>`;
     })
     .join("");
   const link = home ? `<p><a href="${home}">Otevřít ops-hub</a></p>` : "";
@@ -236,8 +246,9 @@ export function channelStates(env: Env) {
 
 /** Do chatu jde jen krátká identifikace. Volné texty z odpovědí webů se neposílají. */
 async function chat(env: Env, channel: Exclude<Channel, "email">, list: Notification[]) {
+  const clean = (t: string) => t.replace(/[<>@`*_~[\]\\\r\n]/g, " ").slice(0, 270);
   const lines = list.map(
-    (n) => (n.alertId ? "#" + n.alertId + " " : "") + (n.summary ?? "").replace(/[<>@`*_~[\]\\\r\n]/g, " ").slice(0, 270),
+    (n) => (n.alertId ? "#" + n.alertId + " " : "") + clean(n.summary ?? "") + (n.deploy ? " · " + clean(n.deploy) : ""),
   );
   const link = env.HUB_URL && /^https:\/\/[\w.-]+\/?$/.test(env.HUB_URL) ? env.HUB_URL : "";
   let text = "Ops hub";

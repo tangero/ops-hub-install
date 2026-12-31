@@ -221,13 +221,22 @@ async function check() {
       ["url", "health_url"]
         .filter((key) => s[key])
         .map(async (key) => {
-          const { check, summary, requests, retried, steps } = await measureAddress(s[key], key === "health_url");
+          const { check, text, summary, requests, retried, steps } = await measureAddress(
+            s[key],
+            key === "health_url",
+            s.expected_text,
+          );
           return {
             requests,
             retried,
             steps,
             label: `${s.id} · ${key}`,
-            problem: check.state === "ok" ? null : `${s.name} · ${key} · ${summary}`,
+            problem:
+              check.state !== "ok"
+                ? `${s.name} · ${key} · ${summary}`
+                : text && text.state !== "ok"
+                  ? `${s.name} · expected_text · ${text.message}`
+                  : null,
           };
         }),
     ),

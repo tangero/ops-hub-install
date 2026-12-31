@@ -1,6 +1,7 @@
 import { timestamp } from "./time";
 import { proposal, validCitation } from "./proposal";
 import { guidance } from "./guidance";
+import { findingDeploy } from "./outage";
 import { REVISION, type Priority } from "./advisories";
 import { author, sameOriginWrite } from "./auth";
 import { readJson, json } from "./http";
@@ -45,14 +46,18 @@ export interface FindingRow extends Finding {
   name: string;
   repo: string | null;
   prior_deploy: string | null;
+  /** Výpadek, ke kterému hub hledal nasazení. Čte se jen v detailu. */
+  outage?: string | null;
 }
-const fields = `SELECT f.*,p.name,p.repo,
+const from = "FROM enabled_findings f JOIN projects p ON p.id=f.project_id AND p.active=1";
+const columns = `SELECT f.*,p.name,p.repo,
   (SELECT json_object('version',d.version,'at',d.deployed_at,'revision',d.revision,'provider',d.provider)
-   FROM deployments d WHERE d.project_id=f.project_id AND d.deployed_at<=f.opened_at ORDER BY d.deployed_at DESC LIMIT 1) prior_deploy
-  FROM enabled_findings f JOIN projects p ON p.id=f.project_id AND p.active=1`;
+   FROM deployments d WHERE d.project_id=f.project_id AND d.deployed_at<=f.opened_at
+     AND d.deployed_at>=strftime('%Y-%m-%dT%H:%M:%fZ',f.opened_at,'-1 day') ORDER BY d.deployed_at DESC LIMIT 1) prior_deploy`;
+const fields = `${columns} ${from}`;
 
 export function present(r: FindingRow) {
-  const { fingerprint: _, ...info } = r;
+  const { fingerprint: _, outage: __, ...info } = r;
   const evidence = JSON.parse(r.evidence);
   return {
     ...info,
@@ -60,6 +65,7 @@ export function present(r: FindingRow) {
     proposal: r.proposal ? JSON.parse(r.proposal) : null,
     evidence,
     prior_deploy: r.prior_deploy ? JSON.parse(r.prior_deploy) : null,
+    deploy: findingDeploy(r),
   };
 }
 // Úvodní obrazovka potřebuje každý výskyt pro filtr, nikoli jeho soukromé podklady.
@@ -145,7 +151,13 @@ export function grouped(rows: FindingRow[], mode: "issue" | "task" = "issue") {
 }
 
 export async function one(db: D1Database, id: number) {
-  return db.prepare(`${fields} WHERE f.id=?`).bind(id).first<FindingRow>();
+  return db
+    .prepare(
+      `${columns},(SELECT json_object('at',a.opened_at,'deploy',a.deploy) FROM alerts a WHERE a.project_id=f.project_id
+         AND a.check_id=f.check_id AND a.opened_at>=f.opened_at ORDER BY a.id DESC LIMIT 1) outage ${from} WHERE f.id=?`,
+    )
+    .bind(id)
+    .first<FindingRow>();
 }
 export async function history(db: D1Database, id: number, before = Number.MAX_SAFE_INTEGER) {
   const r = await db
@@ -159,7 +171,7 @@ export async function history(db: D1Database, id: number, before = Number.MAX_SA
 }
 
 /** Kurzor je pořadí změny v D1. Zahrne i problém, který vznikl a skončil mezi dvěma návštěvami. */
-export async function changes(db: D1Database, since: number | null) {
+export async function changes(db: D1Database, since: number | null, sites?: string[]) {
   const high = await db.prepare("SELECT coalesce(MAX(id),0) AS id FROM finding_events").first<{ id: number }>();
   const through = high?.id ?? 0;
   if (since === null) return { cursor: through, events: [], more: false };
@@ -169,9 +181,9 @@ export async function changes(db: D1Database, since: number | null) {
     .prepare(
       `SELECT e.id,e.finding_id,e.at,e.event,e.phase,e.severity,f.project_id,f.title,p.name
     FROM finding_events e JOIN enabled_findings f ON f.id=e.finding_id JOIN projects p ON p.id=f.project_id
-    WHERE p.active=1 AND e.id>? AND e.id<=? ORDER BY e.id LIMIT 201`,
+    WHERE p.active=1 AND e.id>? AND e.id<=? ${sites ? "AND p.id IN (SELECT value FROM json_each(?))" : ""} ORDER BY e.id LIMIT 201`,
     )
-    .bind(reset ? 0 : since, through)
+    .bind(reset ? 0 : since, through, ...(sites ? [JSON.stringify(sites)] : []))
     .all<{ id: number }>();
   const more = r.results.length > 200;
   return {

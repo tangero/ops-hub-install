@@ -1,4 +1,4 @@
-import { parseStoredSites } from "./registry";
+import { pageRules, parseStoredSites, type RegistryProject } from "./registry";
 import { safeError } from "./redact";
 import type { Env } from "./types";
 
@@ -19,7 +19,12 @@ const pausedWebs = (list: Entry[]) => parseStoredSites(JSON.stringify({ weby: li
 export async function siteList(db: D1Database, admin = false) {
   const row = await read(db);
   // Přes parseStoredSites, aby id odpovídala i u položek zapsaných bez něj.
-  const items = row ? parseStoredSites(row.body).map(({ id, name, url }) => ({ id, name, url })) : [];
+  // Očekávaný text a mez odezvy jen pro správce, který je může změnit.
+  const rules = ({ expected_text, slow_ms }: RegistryProject) => ({
+    ...(admin && expected_text ? { expected_text } : {}),
+    ...(admin && slow_ms ? { slow_seconds: slow_ms / 1000 } : {}),
+  });
+  const items = row ? parseStoredSites(row.body).map((p) => ({ id: p.id, name: p.name, url: p.url, ...rules(p) })) : [];
   const paused = row && admin ? pausedWebs(entries(row.body).paused ?? []).map(({ id, name }) => ({ id, name })) : [];
   return { revision: row?.revision ?? 0, items, ...(paused.length ? { paused } : {}) };
 }
@@ -68,14 +73,36 @@ export function siteFromInput(input: unknown): Result<{ site: Entry }> {
   return { site: { id, name: url.hostname + path, url: url.origin + url.pathname } };
 }
 
-const address = (url: string | null | undefined) =>
+export const address = (url: string | null | undefined) =>
   url ? new URL(url).host.replace(/^www\./, "") + new URL(url).pathname.replace(/\/+$/, "") : "";
 
-/** Přidá nebo odebere jeden web. Revize brání přepsání změny z jiné otevřené karty. */
-export async function changeSites(db: D1Database, body: unknown, now: Date): Promise<Result<{ id: string }>> {
+/** Adresy, které správce už jednou zařadil. Vyřazený web se nesmí nabízet znovu. */
+export async function knownAddresses(db: D1Database) {
+  const row = await read(db);
+  const of = (list: { url: string | null }[]) => new Set(list.map((p) => address(p.url)));
+  const { results } = await db
+    .prepare("SELECT r.project_id AS id, p.url FROM retired_projects r LEFT JOIN projects p ON p.id=r.project_id")
+    .all<{ id: string; url: string | null }>();
+  return {
+    watched: of(row ? parseStoredSites(row.body) : []),
+    paused: of(row ? pausedWebs(entries(row.body).paused ?? []) : []),
+    // Bez uložené adresy ji nese samo id, viz siteFromInput.
+    retired: new Set(
+      results.map((r) => (r.url ? address(r.url) : r.id.replace(/-r[0-9a-f]{16}$/, "").replace(/^www\./, "").replaceAll(":", "/"))),
+    ),
+  };
+}
+
+/** Nejvíc adres v jednom přidání. */
+export const MAX_ADD = 50;
+/** Do kolika webů smí hub naplnit hromadné přidání. Cron měří všechny v jednom běhu a tarif Free dovolí 50 požadavků, přesměrovaný web stojí dva. */
+export const MAX_BULK_TOTAL = 25;
+
+/** Přidá weby, nebo jeden odebere, obnoví či mu změní očekávaný text a mez odezvy (`set`). Revize brání přepsání změny z jiné otevřené karty. */
+export async function changeSites(db: D1Database, body: unknown, now: Date): Promise<Result<{ id: string; ids?: string[]; skipped?: string[] }>> {
   const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   if (!Number.isSafeInteger(b.revision)) return { error: "Chybí číslo revize seznamu.", status: 400 };
-  if ([b.add, b.remove, b.resume].filter(v => v !== undefined).length !== 1)
+  if ([b.add, b.remove, b.resume, b.set].filter(v => v !== undefined).length !== 1)
     return { error: "Zadej jednu změnu seznamu webů.", status: 400 };
   if (b.retire !== undefined && (b.remove === undefined || b.retire !== true))
     return { error: "Trvalé vyřazení vyžaduje samostatné potvrzení odebraného webu.", status: 400 };
@@ -89,21 +116,71 @@ export async function changeSites(db: D1Database, body: unknown, now: Date): Pro
   const known = row ? parseStoredSites(row.body) : [];
   const pending = pausedWebs(paused);
   let waiting = paused;
-  let id: string, next: Entry[];
+  let id: string, next: Entry[], ids: string[] | undefined;
+  const skipped: string[] = [];
   if (b.add !== undefined) {
-    const made = siteFromInput(b.add);
-    if ("error" in made) return made;
-    const { site } = made;
-    id = site.id!;
-    if (known.some((p) => p.id === id || address(p.url) === address(site.url)))
-      return { error: `Web ${site.name} už v seznamu je.`, status: 409 };
-    if (pending.some(p => p.id === id || address(p.url) === address(site.url)))
-      return { error: "Web už máš pozastavený. Ve správě webů zvol Obnovit hlídání.", status: 409 };
-    if (await db.prepare("SELECT 1 FROM retired_projects WHERE project_id=?").bind(id).first()) {
-      // Tatáž adresa může po vyřazení patřit jinému projektu. Historii drží původní ID.
-      id = site.id = id.slice(0, 60) + "-r" + crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+    const many = Array.isArray(b.add);
+    const inputs: unknown[] = Array.isArray(b.add) ? b.add : [b.add];
+    if (!inputs.length || inputs.length > MAX_ADD)
+      return { error: `Najednou jde přidat 1 až ${MAX_ADD} webů.`, status: 400 };
+    const sites: Entry[] = [],
+      wrong: string[] = [];
+    for (const input of inputs) {
+      const made = siteFromInput(input);
+      if (!("error" in made)) sites.push(made.site);
+      else if (many) wrong.push(`${String(input).slice(0, 80)}: ${made.error}`);
+      else return made;
     }
-    next = [...list, site];
+    // Neuloží se nic, aby správce opravil seznam a poslal ho celý znovu.
+    if (wrong.length) return { error: "Nic jsem nepřidal, oprav tyhle adresy. " + wrong.slice(0, 5).join(" "), status: 400 };
+    const taken = new Map<string, string>();
+    for (const p of pending)
+      for (const k of ["id:" + p.id, address(p.url)]) taken.set(k, "Web už máš pozastavený. Ve správě webů zvol Obnovit hlídání.");
+    for (const p of known) for (const k of ["id:" + p.id, address(p.url)]) taken.set(k, "");
+    const fresh: Entry[] = [],
+      added = new Set<string>();
+    for (const site of sites) {
+      const keys = ["id:" + site.id, address(site.url)];
+      // Tatáž adresa dvakrát v jednom seznamu není web, který v hubu už byl.
+      if (keys.some((k) => added.has(k))) continue;
+      const clash = keys.find((k) => taken.has(k));
+      if (clash === undefined) {
+        fresh.push(site);
+        for (const k of keys) added.add(k);
+      } else if (many) skipped.push(site.name);
+      else return { error: taken.get(clash) || `Web ${site.name} už v seznamu je.`, status: 409 };
+    }
+    if (!fresh.length) return { error: "Všechny tyhle weby už v hubu máš. Pozastavené obnovíš ve správě webů.", status: 409 };
+    if (many && fresh.length > 1 && list.length + fresh.length > MAX_BULK_TOTAL)
+      return {
+        error: `Nic jsem nepřidal. Hub by hlídal ${list.length + fresh.length} webů, hromadně jde přidávat jen do ${MAX_BULK_TOTAL}. Při větším počtu by tarif Cloudflare Free mohl hlásit falešné výpadky. Vyber méně webů, na placeném tarifu další přidej po jednom.`,
+        status: 409,
+      };
+    const { results: retired } = await db
+      .prepare("SELECT project_id AS id FROM retired_projects WHERE project_id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(fresh.map((s) => s.id)))
+      .all<{ id: string }>();
+    for (const site of fresh)
+      // Tatáž adresa může po vyřazení patřit jinému projektu. Historii drží původní ID.
+      if (retired.some((r) => r.id === site.id))
+        site.id = site.id!.slice(0, 60) + "-r" + crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+    id = fresh[0].id!;
+    if (many) ids = fresh.map((s) => s.id!);
+    next = [...list, ...fresh];
+  } else if (b.set !== undefined) {
+    const index = known.findIndex((p) => p.id === b.set);
+    if (index < 0) return { error: "Tento web v seznamu není.", status: 404 };
+    const rules = pageRules({ expected_text: b.expected_text === "" ? null : b.expected_text, slow_seconds: b.slow_seconds });
+    if ("error" in rules) return { error: rules.error, status: 400 };
+    const { expected_text: _, slow_seconds: __, ...rest } = list[index];
+    id = known[index].id;
+    // Adresa ani id se nemění, web proto zůstává tentýž a historie pokračuje.
+    const site = {
+      ...rest,
+      ...(rules.expected_text ? { expected_text: rules.expected_text } : {}),
+      ...(rules.slow_ms ? { slow_seconds: rules.slow_ms / 1000 } : {}),
+    };
+    next = list.map((s, i) => (i === index ? site : s)) as Entry[];
   } else {
     const index = known.findIndex(p => p.id === b.remove);
     const rest = pending.findIndex(p => p.id === (b.resume ?? b.remove));
@@ -145,5 +222,5 @@ export async function changeSites(db: D1Database, body: unknown, now: Date): Pro
         .prepare("INSERT INTO site_list (id, body, updated_at) VALUES (1, ?, ?) ON CONFLICT (id) DO NOTHING")
         .bind(text, at)
         .run();
-  return saved.meta.changes ? { id } : conflict;
+  return saved.meta.changes ? { id, ...(ids && { ids, skipped }) } : conflict;
 }

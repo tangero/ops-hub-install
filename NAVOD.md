@@ -67,7 +67,11 @@ Soubory `weby.yml`, `wrangler.toml` a `.dev.vars` jsou jen na tvém počítači.
 
 ## Změna webů
 
-**Po instalaci tlačítkem** otevři *Weby → Správa webů*. Po volbě *Pozastavit* se měření a příjem hlášení zastaví. Tlačítkem *Obnovit hlídání* vrátíš stejný web s historií a původním klíčem. Volba *Odebrat* vyžaduje druhé potvrzení. Odvolá klíč, oddělí historii a vyhradí původní ID. Pokud později přidáš stejnou adresu, hub jí přidělí jiné ID.
+**Po instalaci tlačítkem** přidáš weby volbou *Weby → Přidat web nebo službu*. Hub najde domény, Workery a projekty Pages v tvém účtu Cloudflare, vyzkouší je a odpovídající zaškrtne. Zkušební adresy nechá na tobě. Weby odjinud a subdomény, které v nabídce chybí, vlož jako seznam, každou adresu na nový řádek. Hlídat se začnou až po stisku *Přidat*.
+
+Pro pozastavení nebo odebrání otevři *Weby → Správa webů*. Po volbě *Pozastavit* se měření a příjem hlášení zastaví. Tlačítkem *Obnovit hlídání* vrátíš stejný web s historií a původním klíčem. Volba *Odebrat* vyžaduje druhé potvrzení. Odvolá klíč, oddělí historii a vyhradí původní ID. Pokud později přidáš stejnou adresu, hub jí přidělí jiné ID.
+
+**Skupiny webů.** Weby se stejnou hlavní doménou, třeba `mujweb.cz` a `blog.mujweb.cz`, hub ukáže v tabulce jako jeden řádek s nejhorším stavem uvnitř. Kliknutím na jméno skupiny uvidíš jednotlivé weby. V *Weby → Skupiny webů* můžeš skupinu přejmenovat, web přesunout, osamostatnit nebo založit skupinu vlastní. Měření ani upozornění se tím nemění, zprávy chodí dál za každý web zvlášť. Funguje to stejně po instalaci tlačítkem i z terminálu.
 
 **Po instalaci z terminálu** uprav `weby.yml` a spusť
 
@@ -82,6 +86,12 @@ Chybu v zápisu uvidíš hned a nic se nenasadí. Samotnou kontrolu pustíš př
 Do `url` uveď veřejnou stránku přes HTTPS. Do `url`, `health_url`, `admin_url` i `gsc_property` patří adresa bez parametrů a části za `#`. Před aktualizací ověř, že web funguje na čisté adrese. Migrace původní nevyhovující adresu vyřadí z měření. Hub přijme přesměrování mezi variantami s `www.` a bez něj nebo doplnění či odebrání koncového lomítka. Z kořene webu bez parametrů ověří i jazykovou variantu téhož hostitele, například `/cs/`. U jiného přesměrování nastav přímo cílovou adresu. Například návštěva přihlašovací stránky nepotvrdí návrat webu do provozu.
 
 Volitelná adresa `health_url` má vracet JSON do 64 KiB. Vyzkoušej třeba `{"status":"healthy","issues":[]}`. Úspěch značí `ok`, `healthy` nebo `up`, varování `warn`, `warning` nebo `degraded` a problém `fail`, `error`, `unhealthy` nebo `down`. Otevřené potíže může aplikace popsat v seznamu `alerts` nebo `issues`. Neprázdný seznam u úspěšného stavu vyvolá varování. Přihlašovací údaje, jména lidí ani klíče do adres a odpovědí nepatří.
+
+**Text, který na stránce nesmí chybět.** Web někdy odpovídá, ale místo obsahu ukazuje chybu. Opiš kousek textu, který vidí každý návštěvník, třeba nadpis. Když zmizí, přijde upozornění. V kopii z tlačítka ho nastavíš ve *Weby → Správa webů → Text a rychlost*, po instalaci z terminálu polem `expected_text` ve `weby.yml`. Na velikosti písmen nezáleží, jinak musí text souhlasit přesně a mít nejvýš 100 znaků. Hub čte prvních 64 KB stránky a nespouští skripty, takže text doplněný až v prohlížeči nenajde. Když text na webu změníš, uprav ho i tady.
+
+**Poslední nasazení u výpadku.** Běží-li web na Cloudflare a hub má klíč k účtu, upozornění na výpadek uvede poslední nasazení z předchozích 24 hodin: čas, verzi a název Workeru nebo projektu Pages. Najdeš ho i v detailu nálezu a v zadání pro AI asistenta. Je to vodítko, ne důkaz příčiny. Nic nenastavuješ. U webu jinde nebo u Workeru připojeného přes routu hub napíše, že nasazení nezná, a výpadek ohlásí stejně.
+
+**Pomalá odezva** se hlídá sama. Dvě odpovědi po sobě delší než 5 sekund jsou varování na stránce, po hodině přijde upozornění. Skončí po dvou rychlých odpovědích. Jinou mez od 1 do 9 sekund nastavíš na stejném místě, ve `weby.yml` polem `slow_seconds`.
 
 ## Co jde zapnout navíc
 
@@ -231,15 +241,28 @@ Denní úklid pracuje i při výpadku zdroje. Lhůty jsou v UTC a končí denní
 | Denně měřené hodnoty a měsíční částky | Pro meziroční srovnání 400 kalendářních dní včetně dneška. U účtů aktuální měsíc a 24 předchozích. |
 | Aktuální výsledek, posouzení a jeho podklady | Po dobu řešení. Po 365 dnech od uzavření nebo archivace i poslední změny hub odstraní poznámky, citace, návrhy, podklady a autora i v historii. Zůstávají identifikátory, název, stavy a časy změn. |
 | Správcovské úkony a historie nasazení | 365 dní pro kontrolu změn přístupu a souvislostí s vydáním. |
-| Oprávnění | Relace a jednorázové výzvy do vypršení platnosti, veřejné klíče a otisky klíčů webů do odebrání. Záznamy o vyřazených ID, výmazech a otiscích jednorázových kódů zůstávají kvůli obnově a zákazu opětovného použití. |
+| Oprávnění | Relace a jednorázové výzvy do vypršení platnosti, veřejné klíče a otisky klíčů webů do odebrání. Připojení agentů nejdéle 90 dní nebo do odpojení, z jejich tokenů jen otisky. Záznamy o vyřazených ID, výmazech a otiscích jednorázových kódů zůstávají kvůli obnově a zákazu opětovného použití. |
 
 **Při výmazu** zkontroluj také původní zdroj, rozepsané a doručené zprávy, exporty, historii vlastního repozitáře a dostupné zálohy. Změna v D1 se do těchto kopií zpětně nepropíše. U zálohy, kterou nelze jednotlivě upravit, omez přístup do konce její platnosti a před návratem do provozu znovu uplatni výmazy. Vlastní evidence výmazů patří odděleně od obnovované D1. Zapisuj jen identifikátor, rozsah a čas, bez původního textu.
 
 ### Čtení pro asistenta
 
+Agenta, který umí MCP s přihlášením (OAuth), připojíš bez klíče:
+
+1. V hubu klikni nahoře na **Připojit AI agenta**. Musíš být přihlášený jako správce.
+2. Vyber agenta a použij připravený odkaz, příkaz nebo prompt. U ostatních agentů vlož adresu MCP do nastavení vlastního konektoru.
+3. Agent otevře stránku hubu. Přihlas se, zkontroluj, **kam se přístup odešle**, a vyber weby a údaje.
+4. Vlož agentovi zkušební dotaz a v hubu zvol **Ověřit, že agent četl**.
+
+Agent smí jen číst. Přístup končí nejpozději za 90 dní, dřív ho zrušíš na stejném místě nebo ve Správě přístupu tlačítkem **Odpojit**. Přečtené údaje uvidí i provozovatel agenta. Seznam nálezů obsahuje i dosud neopravené slabiny, povol ho proto jen službě, které věříš. Všechna připojení vypneš proměnnou `MCP_OAUTH = "0"`.
+
+Za Cloudflare Access musí být bez přihlášení dostupné cesty začínající `/v1/mcp` a `/.well-known/oauth-`. Stránku `/pripojit` ani `/v1/agents` nezveřejňuj.
+
+Klientovi bez OAuth vydej pevný klíč:
+
 `npm run vydat -- --mcp` vytvoří zvláštní `MCP_TOKEN`. Ve svém klientu zvol Streamable HTTP, adresu hubu s cestou `/v1/mcp` a hlavičku `Authorization` ve tvaru `Bearer <MCP_TOKEN>`. Za Cloudflare Access musí klient splnit také zásady Accessu. Základní oprávnění dovolí vypsat stav aktivních webů včetně adres a číselných přehledů. Texty z webů a vyhledávání považuj za nedůvěryhodné.
 
-V `[vars]` můžeš omezit dosah na několik ID, například `MCP_PROJECTS = "obchod,katalog"`. Výchozí `*` zahrne všechny aktivní weby. Prázdný nebo neplatný seznam nepovolí žádný. Pro další nástroje přidej třeba `MCP_SCOPES = "metric_trend,project_definitions"`. Trendy pokrývají 1 až 90 dnů a srovnání s předchozím obdobím. Volba `top_search` zpřístupní asistentovi výslovně zapnuté texty Search Console v době jejich uchování. Volba `costs` dovolí číst měsíční částky a odhady včetně historie aktivních účtů. Při výběru konkrétních ID se k nim započtou jen výslovně uvedená ID účtů. Po změně znovu nasaď Worker a zkontroluj výpis nástrojů i webů.
+V `[vars]` můžeš omezit dosah na několik ID, například `MCP_PROJECTS = "obchod,katalog"`. Výchozí `*` zahrne všechny aktivní weby. Prázdný nebo neplatný seznam nepovolí žádný. Tenhle výběr je stropem i pro agenty připojené přes OAuth. Klíči `MCP_TOKEN` přidáš další nástroje třeba přes `MCP_SCOPES = "attention,finding,changes,metric_trend,project_definitions"`. Trendy pokrývají 1 až 90 dnů a srovnání s předchozím obdobím. Volba `top_search` zpřístupní asistentovi výslovně zapnuté texty Search Console v době jejich uchování. Volba `costs` dovolí číst měsíční částky a odhady včetně historie aktivních účtů. Při výběru konkrétních ID se k nim započtou jen výslovně uvedená ID účtů. Po změně znovu nasaď Worker a zkontroluj výpis nástrojů i webů.
 
 Běžný `READ_TOKEN` zpřístupňuje celý přehled včetně historie, poznámek a financí. Nepoužívej ho ke sdílení části dat. Přístup přes Access lze zúžit na e-maily přihlášených správců nastavením `ACCESS_OWNER_ONLY = "1"` spolu s `ACCESS_WRITERS`. Toto omezení platí pro identitu Access. Případné další klíče mají vlastní oprávnění.
 
@@ -256,7 +279,7 @@ Token stačí na začátek. Bezpečnější je pustit k hubu jen svůj e-mail p�
 
 1. Zero Trust → Access controls → Applications, nová aplikace typu *Self-hosted* na adresu hubu.
 2. Pravidlo *Allow*: do *Include* dej svůj e-mail. Další podmínky patří do *Require*, položky v *Include* platí jako „nebo“.
-3. V *Public path overrides* přidej přesně `/v1/report`, jinak weby nebudou moct posílat vlastní stav.
+3. V *Public path overrides* přidej přesně `/v1/report`, jinak weby nebudou moct posílat vlastní stav. Když hlídáš [pravidelné úlohy](#hlídání-záloh-a-pravidelných-úloh), přidej i `/v1/ping/*`.
 4. Ulož jméno týmu (`neco.cloudflareaccess.com`, bez `https://`) a značku aplikace *AUD*:
 
 ```bash
@@ -266,9 +289,42 @@ npm run wrangler -- secret put ACCESS_AUD
 
 U starší instalace zkontroluj také `preview_urls = false` v horní části `wrangler.toml` před sekcemi. Nové instalace mají [náhledy verzí](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/) vypnuté. Ověř v anonymním okně, že přehled i rozhraní vyžadují přihlášení.
 
+## Hlídání záloh a pravidelných úloh
+
+Že neproběhla noční záloha, na webu nepoznáš. Hub to pohlídá: úloha na konci zavolá svou tajnou adresu, a když se neozve dvojnásobek intervalu, přijde upozornění. U denní zálohy tedy po dvou dnech. Funguje to stejně po instalaci tlačítkem i z terminálu.
+
+1. V hubu otevři *Weby → Pravidelné úlohy → Přidat úlohu*. Vyber web, napiš název a jak často úloha běží, nejméně jednou za 15 minut.
+2. Zkopíruj adresu nebo hotový příkaz. Hub je ukáže jen jednou. Když je ztratíš, zvol *Vyměnit adresu*, stará tím přestane platit.
+3. Příkaz přidej na konec úlohy a jednou ho spusť ručně. Tlačítko *Ověřit, že se ohlásila* potvrdí, že dorazil.
+
+**Cron na serveru.** Spojka `&&` zajistí, že se ohlásí jen úspěšný běh:
+
+```bash
+0 3 * * * /cesta/zaloha.sh && curl -fsS -m 20 --retry 3 -o /dev/null -X POST 'https://adresa-hubu/v1/ping/TAJNÁ-ČÁST'
+```
+
+**GitHub Actions.** Adresu ulož v repozitáři do *Settings → Secrets and variables → Actions* jako `HUB_PING` a na konec úlohy přidej krok. Spustí se, jen když předchozí kroky uspěly:
+
+```yaml
+- name: Ohlásit hubu
+  run: curl -fsS -m 20 --retry 3 -o /dev/null -X POST "$HUB_PING"
+  env:
+    HUB_PING: ${{ secrets.HUB_PING }}
+```
+
+- Adresa umí jen říct „doběhla jsem“. Nic se přes ni nepřečte a žádný text do hubu nepošle. Kdo ji zná, může ale zakrýt vynechaný běh, proto ji neposílej do chatu ani do veřejného repozitáře. Když unikne, vyměň ji.
+- Funguje i obyčejné otevření adresy (GET), třeba přes `wget`. Otevření v prohlížeči a náhledy odkazů v chatu hub pozná a nezapočítá. Každý náhled poznat nemusí, proto používej `-X POST` jako v příkladu.
+- Jeden vynechaný běh hub ohlásit nemusí, když ten další proběhne v obvyklou dobu. Překročí-li mezera dvojnásobek intervalu jen o chvíli, najdeš ji v ranním souhrnu místo samostatného upozornění.
+- Úloha běží nepravidelně? Zadej nejdelší obvyklou mezeru mezi běhy.
+- Hub zapisuje nejvýš jedno ohlášení za 5 minut, častější volání nevadí.
+- Pozastavený web úlohy nehlídá a volání adresy nevadí. Po obnovení začne lhůta znovu. Odebráním webu adresa přestane platit.
+- Hub pozná, že se úloha ozvala, ne že je záloha v pořádku. Obnovu ze zálohy občas vyzkoušej.
+
+Když chceš posílat i výsledek nebo vlastní text, použij hlášení níže.
+
 ## Web posílá vlastní stav
 
-Hub umí hlídat i to, co zvenku není vidět, třeba jestli proběhla noční záloha.
+Hub přijme od webu i vlastní výsledky kontrol, které zvenku nejsou vidět.
 
 1. V `weby.yml` přidej webu zdroj a spusť `npm run vydat`:
 
@@ -469,14 +525,14 @@ mkdir -m 700 "$HOME/obnova-hubu"
 node scripts/obnova-pristupu.mjs ulozit "$HOME/obnova-hubu/pred-navratem.json" --remote
 ```
 
-3. Ověř ještě bod návratu k současnému stavu. Teprve po schválení vrať požadovanou zálohu a doplň **aktuální** migrace včetně `0037` při stále vypnutém provozu. Ověř cíl a čas evidence. Zkontroluj počty v náhledu. Použij značku z kroku 2.
+3. Ověř ještě bod návratu k současnému stavu. Teprve po schválení vrať požadovanou zálohu a doplň **aktuální** migrace včetně `0042` při stále vypnutém provozu. Ověř cíl a čas evidence. Zkontroluj počty v náhledu. Použij značku z kroku 2.
 
 ```bash
 node scripts/obnova-pristupu.mjs nahled "$HOME/obnova-hubu/pred-navratem.json" --remote
 node scripts/obnova-pristupu.mjs uplatnit "$HOME/obnova-hubu/pred-navratem.json" --remote --potvrdit=ZNAČKA
 ```
 
-4. Skript ukončí všechny relace a rozpracované výzvy. Nastaví zákaz starých kódů, zachová jen shodná zařízení a klíče aktivních webů ze zálohy i evidence, znovu uplatní trvalé vyřazení a pauzy. Vyčistí uložené žebříčky, rozepsaný souhrn, prošlé záznamy a evidované výmazy poznámek včetně historie. Úspěch ověřuje novým čtením. Chybějící přístupy ani novější weby sám nevytvoří.
+4. Skript ukončí všechny relace a rozpracované výzvy a odpojí všechny agenty MCP. Nastaví zákaz starých kódů, zachová jen shodná zařízení a klíče aktivních webů ze zálohy i evidence, znovu uplatní trvalé vyřazení a pauzy. Zrušené pravidelné úlohy nevrátí a adresy, které jsi mezitím vyměnil, zneplatní. V *Pravidelných úlohách* je pak vyměň znovu. Všem úlohám začne lhůta běžet od obnovy. Vyčistí uložené žebříčky, rozepsaný souhrn, prošlé záznamy a evidované výmazy poznámek včetně historie. Úspěch ověřuje novým čtením. Chybějící přístupy ani novější weby sám nevytvoří.
 5. Odděleně zkontroluj Access, klíče uložené u poskytovatelů a ve Workeru, aktuální registr, vlastní ruční výmazy, platné příjemce, stav doručení a otevřené incidenty. Při chybějícím podkladu nebo neúplném výsledku ponech údržbu zapnutou. Pokud evidence chybí, před obnovením provozu odvolej všechny obnovené přístupy, vyměň tajné hodnoty a výmazy dolož z oddělených záznamů.
 6. Po ověření vypni údržbu, vyzkoušej nové přihlášení a zkontroluj ohlášení z webů a další plánovaný běh. Pokud nezbylo zařízení v instalaci z tlačítka, použij čerstvý jednorázový `SETUP_CODE`. Nové klíče vydej jen po kontrole jednotlivých webů.
 

@@ -1,5 +1,25 @@
 [
   {
+    "verze": "2026.12.31.2",
+    "nazev": "Skupiny webů, hlídání úloh a připojení AI agentů",
+    "novinky": [
+      "Tlačítko „Přidat web nebo službu“ najde weby ve tvém účtu Cloudflare, vyzkouší je a nabídne k zaškrtnutí. Ostatní adresy vložíš najednou jako seznam.",
+      "Weby se stejnou hlavní doménou jsou v přehledu jeden řádek s nejhorším stavem. Kliknutím ho rozbalíš, ve Skupinách webů si je přeskupíš.",
+      "U webu nastavíš text, který na stránce nesmí chybět. Když zmizí, přijde upozornění, i když web jinak odpovídá.",
+      "Hub pozná pomalý web: dvě odpovědi po sobě nad 5 sekund ukáže jako varování, po hodině pošle upozornění. Mez jde u webu změnit.",
+      "Hub pohlídá zálohu nebo jinou pravidelnou úlohu: na konci zavolá svou adresu, a když se neozve dvojnásobek intervalu, přijde upozornění.",
+      "U výpadku uvidíš poslední nasazení na Cloudflare z předchozích 24 hodin. Je v upozornění, v detailu i v zadání pro AI asistenta.",
+      "K hubu připojíš AI agenta, který umí MCP. Povolíš mu jen vybrané weby a údaje, měnit nic nemůže a kdykoli ho odpojíš.",
+      "Tlačítko Připojit AI agenta připraví odkaz, příkaz nebo prompt s adresou tvého hubu pro Claude, ChatGPT, Grok Bot, VS Code a další."
+    ],
+    "opravy": [],
+    "udelej": [
+      "Nic nastavovat nemusíš, nové funkce zapneš, až je budeš chtít. Hub použije klíč k Cloudflare, který už má.",
+      "Text a mez odezvy nastavíš ve Správě webů tlačítkem Text a rychlost, po instalaci z terminálu ve weby.yml.",
+      "Chrání-li hub Cloudflare Access, povol pro pravidelné úlohy bez přihlášení cestu /v1/ping/*. Výjimku pro AI agenty popisuje návod v oddílu Čtení pro asistenta."
+    ]
+  },
+  {
     "verze": "2026.12.31",
     "nazev": "Podněty přímo v hubu, náklady a bezpečné přihlášení",
     "novinky": [

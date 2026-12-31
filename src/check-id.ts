@@ -5,6 +5,8 @@ const INTERNAL_CHECKS = new Set([
   "ai.roboti", "ambersight.summary", "gsc.search", "domain.expires", "guard.policy",
   "billing.actions", "billing.railway",
 ]);
+/** Kontrola pravidelné úlohy (src/jobs.ts), tedy `<id úlohy>:silent`. */
+export const isJobCheck = (id: string) => /^hub-job-[0-9a-f]{12}:silent$/.test(id);
 export function reservedCheck(id: string) {
   return INTERNAL_CHECKS.has(id) || /^(?:hub[.:]|cf\.|finding:)/.test(id) || id.endsWith(":silent");
 }

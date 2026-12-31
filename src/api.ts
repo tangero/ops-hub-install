@@ -4,6 +4,7 @@ import { AI_AREA, summarizeAi } from "./ai";
 import { BOT_DAYS, summarizeBots } from "./bots";
 import { FROM, summarizeSources } from "./sources";
 import { VISITS, addDays, summarize, type DayValue } from "./traffic";
+import { groupQueries, groupSites } from "./groups";
 import { reviewIndex, reviewQuery } from "./review-counts";
 import { SEVERITY, worst, type CheckDetail, type CheckState } from "./types";
 
@@ -27,7 +28,7 @@ interface Problem { check_id: string; area: string; state: CheckState; message: 
 /** Matice projekty × oblasti: v buňce nejhorší stav a počet kontrol (SPEC §7). */
 export async function overview(db: D1Database, now = new Date()) {
   const today = now.toISOString().slice(0, 10);
-  const [projects, checks, alerts, jobs, traffic, bots, from, ai, decisions] = await db.batch([
+  const [projects, checks, alerts, jobs, traffic, bots, from, ai, decisions, groupNames, groupMembers] = await db.batch([
     db.prepare(`SELECT id, scope, name, repo, level, tier, url, admin_url, ga4_property, matomo_site_id,
       EXISTS(SELECT 1 FROM sources s WHERE s.project_id=p.id AND s.source=CASE
         WHEN p.ga4_property IS NOT NULL THEN 'hub-ga4' WHEN p.matomo_site_id IS NOT NULL THEN 'hub-matomo' END
@@ -59,7 +60,13 @@ export async function overview(db: D1Database, now = new Date()) {
        WHERE p.active = 1`,
     ).bind(addDays(today, -17)),
     reviewQuery(db),
+    ...groupQueries(db),
   ]);
+  const { groups, placements } = groupSites(
+    (projects.results as unknown as ProjectRow[]).filter((p) => p.scope === "web"),
+    groupNames.results as unknown as Parameters<typeof groupSites>[1],
+    groupMembers.results as unknown as Parameters<typeof groupSites>[2],
+  );
   const byProject = new Map<string, Map<string, CheckState[]>>();
   const areas = new Set<string>();
   const problems = new Map<string, Problem[]>();
@@ -88,6 +95,8 @@ export async function overview(db: D1Database, now = new Date()) {
   return {
     generated_at: now.toISOString(),
     areas: [...areas].sort(),
+    // Jen skupiny s aspoň dvěma hlídanými weby, web na svou ukazuje v `group`.
+    groups,
     projects: (projects.results as unknown as ProjectRow[]).map(({ ga4_property, matomo_site_id, breakdown_missing, ...p }) => {
       const days = series.get(p.id) ?? [];
       const m = byProject.get(p.id) ?? new Map();
@@ -95,6 +104,7 @@ export async function overview(db: D1Database, now = new Date()) {
       for (const [area, states] of m) cells[area] = { state: worst(states), count: states.length };
       return {
         ...p,
+        ...(placements.get(p.id) ?? { group: null, group_manual: false }),
         state: m.size ? worst([...m.values()].flat()) : "unknown",
         reporting: m.size > 0,
         open_alerts: openAlerts.get(p.id) ?? 0,
@@ -124,7 +134,7 @@ export async function projectDetail(db: D1Database, id: string, now = new Date()
   ).bind(id).first<ProjectRow>();
   if (!row) return null;
   const { ga4_property, matomo_site_id, ...project } = row;
-  const [checks, sources, alerts, events, bots, traffic, ai, described, decisions] = await db.batch([
+  const [checks, sources, alerts, events, bots, traffic, ai, described, decisions, jobs] = await db.batch([
     db.prepare("SELECT project_id,check_id,source,area,state,value,unit,message,link,defined,observed_at,changed_at,details FROM enabled_checks WHERE project_id = ? ORDER BY area, check_id").bind(id),
     db.prepare("SELECT source, interval_min, last_seen_at, last_sample_at, last_error, missing FROM sources WHERE project_id = ? ORDER BY source").bind(id),
     db.prepare("SELECT id,project_id,check_id,opened_at,closed_at,muted_until,message FROM enabled_alerts WHERE project_id = ? AND closed_at IS NULL ORDER BY opened_at").bind(id),
@@ -140,7 +150,10 @@ export async function projectDetail(db: D1Database, id: string, now = new Date()
        AND (? IS NULL OR EXISTS (SELECT 1 FROM definition_scope WHERE id=1 AND selection=?))`)
       .bind(id,new Date(+now-48*3600_000).toISOString(),definitionKey,definitionKey),
     reviewQuery(db,id),
+    db.prepare("SELECT id,name FROM watched_jobs WHERE project_id=?").bind(id),
   ]);
+  // Úloha má v hubu jen náhodné id, člověku patří její název.
+  const titles = new Map((jobs.results as { id: string; name: string }[]).map((j) => [j.id, `Úloha „${j.name}“`]));
   const search = kinds.length && (checks.results as unknown as CheckRow[]).some(c => c.source === GSC_SOURCE)
     ? await searchDetails(db, id, kinds, now) : [];
   const metrics = traffic.results as unknown as MetricRow[];
@@ -151,10 +164,10 @@ export async function projectDetail(db: D1Database, id: string, now = new Date()
     project,
     ...(reviewIndex(decisions).get(id) ?? {to_review:0, open_advisories:0}),
     checks: (checks.results as unknown as CheckRow[]).map((c) => ({
-      ...c, defined:described.results.length && !c.source.startsWith("hub-") && c.source!=="hub" ? c.defined : null, guidance:guidance(c.check_id), area: c.area ?? "jiné",
+      ...c, title: titles.get(c.check_id.replace(/:silent$/, "")), defined:described.results.length && !c.source.startsWith("hub-") && c.source!=="hub" ? c.defined : null, guidance:guidance(c.check_id), area: c.area ?? "jiné",
       details: c.source === GSC_SOURCE ? search : c.details ? (JSON.parse(c.details) as CheckDetail[]) : [],
     })),
-    sources: sources.results,
+    sources: (sources.results as { source: string }[]).map((s) => ({ ...s, title: titles.get(s.source) })),
     open_alerts: alerts.results,
     recent_events: events.results,
     bots: summarizeBots(bots.results as unknown as MetricRow[]),

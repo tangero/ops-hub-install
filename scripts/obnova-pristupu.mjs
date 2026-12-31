@@ -21,6 +21,7 @@ export const inspection = `SELECT json_object(
   'keys',json((SELECT json_group_array(json_array(rowid,id,public_key,alg,host,created_at)) FROM passkeys)),
   'codes',json((SELECT json_group_array(json_array(fingerprint,purpose)) FROM passkey_codes)),
   'push',json((SELECT json_group_array(json_array(project_id,token_sha256,created_at,rotated_at)) FROM push_tokens)),
+  'jobs',json((SELECT json_group_array(json_array(id,project_id,token_sha256)) FROM watched_jobs)),
   'active',json((SELECT json_group_array(json_array(id,name,url,repo)) FROM projects WHERE active=1 AND scope='web')),
   'retired',json((SELECT json_group_array(json_array(project_id,retired_at)) FROM retired_projects)),
   'erased',json((SELECT json_group_array(json_array(finding_id,project_id,first_seen,through_revision,erased_at))
@@ -29,7 +30,8 @@ export const inspection = `SELECT json_object(
   'invalid',(SELECT count(*) FROM sessions)+(SELECT count(*) FROM passkey_used)+(SELECT count(*) FROM passkey_secret)
     +(SELECT count(*) FROM passkey_codes WHERE used_at IS NULL AND expires_at>0)
     +(SELECT count(*) FROM top_items)+(SELECT count(*) FROM checks_current WHERE source='hub-gsc' AND details IS NOT NULL)
-    +(SELECT count(*) FROM digest_state WHERE pending IS NOT NULL)+(SELECT count(*) FROM recovery_request),
+    +(SELECT count(*) FROM digest_state WHERE pending IS NOT NULL)+(SELECT count(*) FROM recovery_request)
+    +(SELECT count(*) FROM mcp_grants)+(SELECT count(*) FROM mcp_tokens),
   'applied',(SELECT max(at) FROM admin_events WHERE action='d1_restore')
 ) AS snapshot`;
 
@@ -43,6 +45,8 @@ function identities(state) {
     active: state.active.map(digest),
     keys: state.keys.map(([, ...key]) => digest(key)),
     push: state.push.map(digest),
+    // Id úlohy je náhodné a nic neprozrazuje, otisk adresy se ukládá jen znovu zahašovaný.
+    jobs: state.jobs.map(job => [job[0], digest(job)]),
   };
 }
 export function checkpoint(state, database) {
@@ -71,7 +75,11 @@ export function selection(state, record) {
     && !retired.has(entry[0]) && (!state.list || enabled.has(entry[0]))).map(([id]) => id);
   const keys = state.keys.filter(([, ...entry]) => record.keys.includes(digest(entry))).map(([row]) => row);
   const push = state.push.filter(entry => record.push.includes(digest(entry)) && active.includes(entry[0])).map(([id]) => id);
-  return {version:1, at:new Date().toISOString(), keys, push, active, keep, pause, alreadyPaused,
+  // Vyměněnou adresu záloha nesmí oživit, úloha se ale hlídá dál. Zrušená úloha se nevrátí.
+  const known = new Map(record.jobs ?? []);
+  const jobs = state.jobs.map(([id]) => id).filter(id => known.has(id));
+  const jobKeys = state.jobs.filter(job => job[2] && known.get(job[0]) === digest(job)).map(([id]) => id);
+  return {version:1, at:new Date().toISOString(), keys, push, jobs, jobKeys, active, keep, pause, alreadyPaused,
     retired:record.retired, codes:record.codes, erased:record.erased};
 }
 export function reconciliation(plan) {
@@ -85,6 +93,7 @@ function verify(state, record, plan) {
   const burned = ids(state.codes), retired = ids(state.retired);
   requireState(state.invalid === 0 && state.applied === plan.at
     && state.keys.length === after.keys.length && state.push.length === after.push.length
+    && state.jobs.length === after.jobs.length && state.jobs.every(([id,,hash]) => !hash || after.jobKeys.includes(id))
     && state.active.length === after.active.length && sites(state).weby.length === after.keep.length
     && sites(state).paused.length === after.alreadyPaused.length
     && record.codes.every(([hash]) => burned.has(hash)) && record.retired.every(([id]) => retired.has(id))
@@ -170,7 +179,9 @@ function main([command,filename,...flags]) {
   console.log("Evidence z",record.saved,"Značka",checksum.slice(0,16));
   console.log("K odebrání",state.keys.length-plan.keys.length,"zařízení a",state.push.length-plan.push.length,
     "klíčů webů. Zůstanou", plan.keys.length, "zařízení a", plan.push.length, "klíčů webů.");
-  console.log("Ukončí se všechny relace a rozpracované kódy. Vyčistí se texty vyhledávání a rozepsaný souhrn.");
+  const replaced = state.jobs.filter(([id,,hash]) => hash && plan.jobs.includes(id) && !plan.jobKeys.includes(id)).length;
+  console.log("Pravidelné úlohy: k odebrání", state.jobs.length-plan.jobs.length, "a k výměně adresy v hubu", replaced + ".");
+  console.log("Ukončí se všechny relace a rozpracované kódy, odpojí se všichni agenti MCP. Vyčistí se texty vyhledávání a rozepsaný souhrn.");
   if (!apply) return;
   requireState(tag==="--potvrdit="+checksum.slice(0,16) && binding(remote)===db, "Nesouhlasí potvrzení nebo databáze.");
   const work = mkdtempSync(join(tmpdir(),"ops-obnova-"));

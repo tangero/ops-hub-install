@@ -1,11 +1,16 @@
 // Instalátor načítá tento modul přímo v Node.js. Stejná pravidla používá Worker.
 import { readText } from "./http.ts";
+import { decodePage, hasText } from "./page-text.ts";
 import { displayLink, safeError } from "./redact.ts";
 import type { CheckState, ReportCheck } from "./types";
 
 const TIMEOUT_MS = 10_000;
 const MAX_HEALTH_BYTES = 64 * 1024;
-type Probe = { status: number; ms: number; text: string; tooLarge?: boolean; empty?: boolean } | { error: string };
+/** `cut`: text není v prvních 64 KB a stránka pokračuje. `unread`: stránka se nestihla načíst celá. */
+type Found = "found" | "missing" | "cut" | "unread";
+type Probe =
+  | { status: number; ms: number; text: string; tooLarge?: boolean; empty?: boolean; expected?: Found }
+  | { error: string };
 
 // Na veřejné úvodní stránce lze ověřit i přesun na jazykovou variantu.
 // Cizí doména ani odpověď přihlášení nepotvrdí dostupnost původní stránky.
@@ -52,7 +57,35 @@ async function isBlank(r: Response) {
   return false;
 }
 
-async function probeOnce(url: string, readBody: boolean, meter: { requests: number }): Promise<Probe> {
+/** Jen u webu s očekávaným textem: přečte nejvýš 64 KB a text v nich najde. */
+async function readPage(r: Response, wanted: string): Promise<{ empty: boolean; expected: Found }> {
+  const bytes = new Uint8Array(MAX_HEALTH_BYTES),
+    reader = r.body?.getReader();
+  let size = 0,
+    rest: Found = "missing";
+  try {
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const part = value.subarray(0, MAX_HEALTH_BYTES - size);
+      bytes.set(part, size);
+      size += part.length;
+      if (part.length < value.length) {
+        rest = "cut";
+        break;
+      }
+    }
+  } catch (e) {
+    // Stránka, která už něco ukázala, je dostupná i bez dočtení. Stejně ji posoudí čtení bez textu.
+    if (!hasContent(decodePage(bytes.subarray(0, size), r.headers.get("content-type")))) throw e;
+    rest = "unread";
+  }
+  if (rest !== "missing") void reader?.cancel().catch(() => {});
+  const html = decodePage(bytes.subarray(0, size), r.headers.get("content-type"));
+  return { empty: rest === "missing" && !hasContent(html), expected: hasText(html, wanted) ? "found" : rest };
+}
+
+async function probeOnce(url: string, readBody: boolean, meter: { requests: number }, wanted?: string | null): Promise<Probe> {
   const start = Date.now(),
     signal = AbortSignal.timeout(TIMEOUT_MS);
   try {
@@ -82,6 +115,7 @@ async function probeOnce(url: string, readBody: boolean, meter: { requests: numb
           ? { status: r.status, ms, text: "", tooLarge: body.error.status === 413 }
           : { status: r.status, ms, text: body.content };
       }
+      if (r.status === 200 && wanted) return { status: 200, ms, text: "", ...(await readPage(r, wanted)) };
       if (r.status === 200) return { status: 200, ms, text: "", empty: await isBlank(r) };
       await r.body?.cancel();
       return { status: r.status, ms, text: "" };
@@ -116,6 +150,24 @@ export function uptimeCheck(url: string, p: Probe): ReportCheck {
     return { ...base, state: "unknown", waiting: p.status >= 300, message: unexpected(p.status) };
   if (p.empty) return { ...base, state: "fail", message: "HTTP 200, ale stránka je prázdná" };
   return { ...base, state: p.status < 300 ? "ok" : "fail", value: p.ms, unit: "ms", message: `HTTP ${p.status}` };
+}
+
+/** Očekávaný text. Když stránka neodpověděla, platí výpadek a o textu hub nic netvrdí. */
+export function textCheck(url: string, p: Probe, wanted: string): ReportCheck | null {
+  if (uptimeCheck(url, p).state !== "ok") return null;
+  const base = { id: "hub.web.text", area: "web", link: displayLink(url, true) };
+  const expected = "error" in p ? undefined : p.expected;
+  if (expected === "found") return { ...base, state: "ok", message: "Očekávaný text na stránce je" };
+  if (expected === "unread")
+    return { ...base, state: "unknown", message: "Stránka se do 10 sekund nenačetla celá, text nejde ověřit" };
+  return {
+    ...base,
+    state: "fail",
+    message:
+      expected === "cut"
+        ? `V prvních 64 KB stránky chybí text „${wanted}“. Stránka je delší a zbytek hub nečte.`
+        : `Na stránce chybí text „${wanted}“`,
+  };
 }
 
 /** Úplné čtení vyžaduje známý status. Aktivní problém v seznamu má přednost před stavem ok. */
@@ -155,12 +207,15 @@ export function healthCheck(url: string, p: Probe): ReportCheck {
 }
 
 /** Jeden neúspěch sítě nebo HTTP 5xx hned zopakujeme. Na terminál nevypisujeme cizí text. */
-export async function measureAddress(url: string, health: boolean) {
+export async function measureAddress(url: string, health: boolean, wanted?: string | null) {
   const meter = { requests: 0 };
-  const first = await probeOnce(url, health, meter);
+  const first = await probeOnce(url, health, meter, wanted);
   const initial = meter.requests;
-  const retry = "error" in first || first.status >= 500 || first.empty;
-  const p = retry ? await probeOnce(url, health, meter) : first;
+  const failed = (p: Probe) => "error" in p || p.status >= 500 || !!p.empty;
+  // Chybějící text ověří ještě jeden pokus. Jeho selhání (i 403 nebo 429) samo o sobě není výpadek, web před chvílí odpověděl.
+  const absent = !("error" in first) && !failed(first) && (first.expected === "missing" || first.expected === "cut");
+  let p = failed(first) || absent ? await probeOnce(url, health, meter, wanted) : first;
+  if (absent && uptimeCheck(url, p).state !== "ok") p = first;
   const check = health ? healthCheck(url, p) : uptimeCheck(url, p);
   const summary =
     "error" in p
@@ -177,5 +232,13 @@ export async function measureAddress(url: string, health: boolean) {
   // Počítáme i fetch, který skončil chybou spojení. Pro odhad opakování
   // bereme z obou pokusů ten s více kroky, nikoliv součet obou cest.
   const second = meter.requests - initial;
-  return { check, summary, requests: meter.requests, retried: second > 0, steps: Math.max(initial, second) };
+  return {
+    check,
+    text: wanted && !health ? textCheck(url, p, wanted) : null,
+    ms: check.state === "ok" && "ms" in p ? p.ms : null,
+    summary,
+    requests: meter.requests,
+    retried: second > 0,
+    steps: Math.max(initial, second),
+  };
 }

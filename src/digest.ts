@@ -28,6 +28,8 @@ export async function digestDue(env: Env, now: Date): Promise<boolean> {
 }
 
 interface CheckLine {
+  /** Srozumitelný název pravidelné úlohy, jinak se ukáže id kontroly. */
+  title?: string | null;
   source?: string;
   name: string;
   check_id: string;
@@ -37,6 +39,7 @@ interface CheckLine {
   changed_at: string;
 }
 interface EventLine {
+  title?: string | null;
   project_id?: string;
   name: string;
   check_id: string;
@@ -102,7 +105,7 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
       .map((c) => {
         const what = mailDetail(c.source, c.check_id, c.message);
         const href = c.source?.startsWith("hub-") && c.link && !/[?#@]/.test(c.link) ? c.link : null;
-        return `<b>${esc(c.name)}</b> · ${link(href, c.check_id)}${what ? `: ${esc(what)}` : ""} (od ${when(c.changed_at)})`;
+        return `<b>${esc(c.name)}</b> · ${link(href, c.title ?? c.check_id)}${what ? `: ${esc(what)}` : ""} (od ${when(c.changed_at)})`;
       });
   const findings = d.findings ?? [];
   // Stejná knihovna znamená jeden úkol. Stav každého webu a hlášení se dál řeší zvlášť.
@@ -256,7 +259,7 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
   section(
     d.since ? `Co se změnilo od ${when(d.since)}` : "Co se změnilo za 24 hodin",
     netChanges(d.events).map(
-      (e) => `<b>${esc(e.name)}</b> · ${esc(e.check_id)}: ${STATE_CS[e.from_state!]} → ${STATE_CS[e.to_state]}`,
+      (e) => `<b>${esc(e.name)}</b> · ${esc(e.title ?? e.check_id)}: ${STATE_CS[e.from_state!]} → ${STATE_CS[e.to_state]}`,
     ),
   );
   const previouslyFailed = new Set<string>(),
@@ -264,7 +267,7 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
   for (const e of d.events) {
     const key = `${e.project_id ?? e.name}\n${e.check_id}`;
     if (e.to_state === "fail") previouslyFailed.add(key);
-    if (e.to_state === "ok" && previouslyFailed.has(key)) transient.add(e.name + " · " + e.check_id);
+    if (e.to_state === "ok" && previouslyFailed.has(key)) transient.add(e.name + " · " + (e.title ?? e.check_id));
   }
   section("Mezitím skončené výpadky", [...transient].map(esc));
   section("Nezjištěno", lines("unknown"));
@@ -343,17 +346,21 @@ interface Envelope {
   key: string;
 }
 
+const title = (table: "c" | "e") =>
+  `CASE WHEN ${table}.check_id LIKE 'hub-job-%' THEN coalesce(
+    (SELECT 'Úloha „'||j.name||'“' FROM watched_jobs j WHERE j.id=substr(${table}.check_id,1,20)),'Zrušená úloha') END AS title`;
+
 async function prepareDigest(env: Env, now: Date, state: Progress) {
   const since = state.last_at ?? new Date(now.getTime() - DAY_MS).toISOString();
   // D1.batch udělá snímek událostí i jejich posledního id ve stejné transakci.
   const [checks, events, search, cursor] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT p.name, c.source, c.check_id, c.state, c.message, c.link, c.changed_at FROM enabled_checks c
+      `SELECT p.name, c.source, c.check_id, c.state, c.message, c.link, c.changed_at, ${title("c")} FROM enabled_checks c
        JOIN projects p ON p.id = c.project_id AND p.active = 1
        WHERE c.state <> 'ok' ORDER BY p.level DESC, p.id, c.check_id`,
     ),
     env.DB.prepare(
-      `SELECT p.id project_id,p.name, e.check_id, e.from_state, e.to_state FROM check_events e
+      `SELECT p.id project_id,p.name, e.check_id, e.from_state, e.to_state, ${title("e")} FROM check_events e
        JOIN projects p ON p.id = e.project_id AND p.active = 1
        WHERE ${state.last_event_id === null ? "e.at > ?" : "e.id > ?"} ORDER BY e.id`,
     ).bind(state.last_event_id ?? since),

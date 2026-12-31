@@ -115,11 +115,31 @@ a:hover {
   gap: 10px;
   margin: 0 0 14px;
 }
-#addSite input {
-  flex: 0 1 300px;
-  min-width: 0;
+:is(#foundSites, #groupSites) {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
 }
-#siteList li {
+:is(#foundSites, #groupSites) label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 10px;
+  padding: 8px 0;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+:is(#foundSites, #groupSites) input {
+  width: auto;
+  margin: 4px 0 0;
+}
+:is(#foundSites, #groupSites) .hint {
+  margin: 0;
+}
+:is(#foundSites, #groupSites) label > .hint {
+  grid-column: 2;
+}
+:is(#siteList, .siteRows) li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -128,7 +148,7 @@ a:hover {
   padding: 8px 0;
   overflow-wrap: anywhere;
 }
-#siteList {
+:is(#siteList, .siteRows) {
   list-style: none;
   padding: 0;
 }
@@ -362,6 +382,7 @@ button.link {
   text-underline-offset: 3px;
 }
 #access,
+#connectAgent,
 #refresh {
   border-color: #50707f;
   color: #f1fffc;
@@ -905,6 +926,10 @@ body:has(dialog[open]) {
   }
   #access {
     margin-left: auto;
+  }
+  #connectAgent {
+    order: 4;
+    width: 100%;
   }
   nav {
     justify-content: space-between;
@@ -1520,6 +1545,7 @@ header .meta {
 }
 header .bar button,
 header .bar #refresh,
+header .bar #connectAgent,
 header .bar #access,
 header .bar button:hover {
   background: #fff;
@@ -1530,6 +1556,7 @@ header .bar button:hover {
 }
 header .bar button:hover,
 header .bar #refresh:hover,
+header .bar #connectAgent:hover,
 header .bar #access:hover {
   background: #f7f7f7;
 }
@@ -2129,4 +2156,198 @@ details[open] .costName::before {
 #reportBug:hover {
   background: #f7f7f7;
   color: var(--ink);
+}
+
+.consent {
+  max-width: 620px;
+  margin: 32px auto;
+  padding: 0 20px;
+}
+.consent h1 {
+  margin-bottom: 16px;
+}
+.consent p {
+  margin: 12px 0;
+}
+.consent fieldset {
+  margin: 16px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.consent fieldset label {
+  padding: 5px 0;
+  font-weight: 400;
+}
+.consent :is(input[type="checkbox"], input[type="radio"]) {
+  width: auto;
+  min-height: 0;
+  margin: 0 6px 0 0;
+}
+.consent dd {
+  margin: 2px 0 10px;
+  overflow-wrap: anywhere;
+}
+.consent .warning {
+  padding: 10px 14px;
+  border-left: 3px solid var(--warn);
+}
+.consent .actions {
+  display: flex;
+  gap: 10px;
+}
+.agents .hint {
+  display: block;
+  margin: 4px 0 12px;
+}
+.agentWarning {
+  padding: 10px 14px;
+  border-left: 3px solid var(--warn);
+}
+.agentClient {
+  border-bottom: 1px solid var(--line);
+}
+.agentClient summary {
+  padding: 12px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.agentClient .hint {
+  display: block;
+  margin: 8px 0 14px;
+}
+.copyBox {
+  margin: 10px 0 14px;
+}
+.copyBox textarea {
+  field-sizing: content;
+  width: 100%;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+/* Skupina webů v tabulce: jeden řádek, jednotlivé weby odsazené pod ním. */
+.groupToggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.groupToggle::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 0 1px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.groupToggle[aria-expanded="true"]::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+.groupName {
+  min-width: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.groupToggle:hover {
+  background: none;
+}
+.groupToggle:hover .groupName {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.groupCount {
+  flex: none;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+#matrix > tbody > tr[hidden]:not(.explain) {
+  display: none;
+}
+#matrix > tbody > tr.member:not(.explain) > td:first-child {
+  padding-left: 30px;
+}
+@media (min-width: 1150px) {
+  .groupToggle {
+    max-width: none;
+  }
+  .groupName {
+    flex: none;
+    max-width: clamp(120px, 11vw, 170px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 1149px) {
+  #matrix > tbody > tr.member:not(.explain) {
+    padding-left: 30px;
+  }
+  #matrix > tbody > tr.member:not(.explain) > td:first-child {
+    padding-left: 0;
+  }
+  /* Jméno webu s problémem potřebuje celou šířku, stav je proto pod jménem skupiny. */
+  #matrix > tbody > tr.group:not(.explain) > td.named {
+    flex: 1 0 100%;
+    max-width: 100%;
+    padding-left: 19px;
+    justify-content: flex-start;
+  }
+  #matrix td.named .line {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+.groupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+.siteRows {
+  margin: 0;
+}
+#newGroup {
+  margin-top: 12px;
+}
+.edit fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.edit legend {
+  padding: 0;
+  font-weight: 550;
+}
+.jobInfo {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.jobInfo :is(.hint, .err) {
+  display: block;
+}
+#newJob {
+  margin-top: 12px;
+}
+.jobEvery {
+  display: flex;
+  gap: 8px;
+}
+.jobEvery > * {
+  flex: 1 1 0;
+  min-width: 0;
 }

@@ -1,6 +1,8 @@
 import { keyTitle } from "./keys";
+import { isJobCheck } from "./check-id";
 import type { Finding } from "./findings";
 import { GHSA } from "./advisories";
+import { findingDeploy } from "./outage";
 
 export interface Guidance {
   title: string;
@@ -32,6 +34,12 @@ const silent = guide(
   "V přehledu měření zjisti, od kdy data chybějí. Ověř plánovač, oprávnění a úspěšnost posledního přenosu.",
   "Zkontroluj nové úplné měření, čas dalšího běhu a obnovení pravidelného přenosu.",
 );
+const job = guide(
+  "Pravidelná úloha",
+  "Záloha nebo jiná naplánovaná úloha má po dokončení zavolat hub. Když se neozve, neproběhla, skončila chybou, nebo se na hub nedovolala.",
+  "Tam, kde úloha běží, otevři její poslední výpis a zjisti, jestli doběhla. Když ano, zkontroluj, že na konci volá platnou adresu z hubu.",
+  "Spusť úlohu znovu. V hubu se v Pravidelných úlohách ukáže čas ohlášení a poplach do 15 minut sám skončí.",
+);
 const generic = guide(
   "Hlášení webu",
   "Vlastní kontrola webu vrátila tento výsledek. Její přesný význam určuje odesílající aplikace.",
@@ -46,6 +54,18 @@ const guides: Record<string, Guidance> = {
     "Hub zkouší načíst veřejnou stránku. Chyba může návštěvníkům znemožnit přístup.",
     "Otevři stránku, zkontroluj odpověď serveru a porovnej začátek potíží s nasazením. Zkontroluj také doménu a certifikát.",
     "Ověř, že stránka obsahuje očekávaný obsah a další měření hubu uspělo.",
+  ),
+  "hub.web.text": guide(
+    "Očekávaný text na stránce",
+    "Stránka odpovídá, ale chybí v ní text, který jsi u webu nastavil. Návštěvníci mohou místo obsahu vidět chybu.",
+    "Otevři stránku a zkontroluj její obsah. Když jsi text na webu změnil záměrně, uprav ho i v nastavení hubu.",
+    "Ověř, že text je přímo ve zdrojovém kódu stránky a další měření hubu ho našlo.",
+  ),
+  "hub.web.speed": guide(
+    "Pomalá odezva webu",
+    "Web odpovídá, ale server na začátek stránky nechává čekat déle, než je nastavená mez.",
+    "Otevři stránku a porovnej začátek zpomalení s nasazením a návštěvností. Zkontroluj vytížení serveru, databázi a služby, na které stránka čeká.",
+    "Počkej na dvě rychlé odpovědi po sobě. Zpomalení pak hub sám ukončí.",
   ),
   "web.health": guide(
     "Zdraví aplikace",
@@ -186,6 +206,7 @@ export function guidance(id: string, evidence?: { fixed?: unknown }): Guidance {
       "Ověř úspěšné čtení a nový termín u poskytovatele i na záložce Měření. Původní klíč pak odeber.",
     );
   if (id === "security.alerts" && Array.isArray(evidence?.fixed) && !evidence.fixed.length) return unpatched;
+  if (isJobCheck(id)) return job;
   if (id.endsWith(":silent")) return silent;
   if (id.startsWith("hub:missing:"))
     return guide(
@@ -199,8 +220,9 @@ export function guidance(id: string, evidence?: { fixed?: unknown }): Guidance {
 }
 
 /** Do schránky smějí jen důkazy sestavené z lokálních šablon a úzce vymezená data.
+ * Z nasazení bereme jen čas, verzi a název Workeru nebo projektu Pages.
  * Nebereme názvy webů, popisky, tělo chyb, adresy, poznámky, soukromé cesty ani jména balíčků. */
-export function brief(f: Finding) {
+export function brief(f: Finding & { prior_deploy?: string | null; outage?: string | null }) {
   const e = JSON.parse(f.evidence),
     g = guidance(f.check_id, e);
   const proof: string[] = [];
@@ -224,7 +246,7 @@ export function brief(f: Finding) {
   if (f.check_id === "web.uptime" && typeof e.message === "string" && /^HTTP (?:[1-5]\d\d|200, ale stránka je prázdná)$/.test(e.message))
     proof.push(e.message);
   if (
-    ["web.uptime", "traffic.visits", "ai.roboti"].includes(f.check_id) &&
+    ["web.uptime", "hub.web.speed", "traffic.visits", "ai.roboti"].includes(f.check_id) &&
     Number.isSafeInteger(e.value) &&
     e.value >= 0 &&
     e.value < 1e10
@@ -234,12 +256,14 @@ export function brief(f: Finding) {
         e.value +
         " " +
         (
-          { "web.uptime": "ms", "traffic.visits": "návštěv za týden", "ai.roboti": "čtení za týden" } as Record<
+          { "web.uptime": "ms", "hub.web.speed": "ms", "traffic.visits": "návštěv za týden", "ai.roboti": "čtení za týden" } as Record<
             string,
             string
           >
         )[f.check_id],
     );
+  const deploy = f.kind === "check" && findingDeploy(f, new Date(), true);
+  if (deploy) proof.push(deploy);
   return [
     "Pomoz mi v otevřeném projektu prověřit problém „" + g.title + "“.",
     g.meaning,

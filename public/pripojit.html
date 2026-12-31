@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Připojit agenta · Ops hub</title>
+    <link rel="stylesheet" href="/hub.css" />
+    <script defer src="/passkey-zarizeni.js"></script>
+    <script type="module" src="/pripojit.js"></script>
+  </head>
+  <body>
+    <main class="consent">
+      <h1>Připojit agenta k hubu</h1>
+      <p id="status" role="status">Načítám žádost…</p>
+      <p id="error" class="err" role="alert"></p>
+      <section id="signin" hidden>
+        <button id="passkey" class="primary" type="button" hidden>Přihlásit se přes passkey</button>
+        <form id="keyForm" class="edit" hidden>
+          <label>Klíč správce <input id="key" type="password" autocomplete="off" required /></label>
+          <button class="primary">Pokračovat</button>
+        </form>
+      </section>
+      <form id="consent" class="edit" hidden>
+        <p>Aplikace, která si říká <strong id="name"></strong>, chce číst data z tohohle hubu.</p>
+        <dl>
+          <dt>Přístup se odešle na</dt>
+          <dd><strong id="host"></strong></dd>
+          <dt id="clientLabel">Totožnost aplikace</dt>
+          <dd id="client"></dd>
+        </dl>
+        <p id="local" class="warning" hidden>
+          Přístup dostane program na tomhle počítači. Hub nepozná který. Pokračuj jen tehdy, když jsi ho právě sám spustil.
+        </p>
+        <p class="warning">Pokračuj, jen pokud jsi připojení před chvílí sám začal. Jestli tě sem poslal cizí odkaz, žádost odmítni.</p>
+        <fieldset id="scopes"><legend>Co smí číst</legend></fieldset>
+        <fieldset>
+          <legend>Které weby</legend>
+          <label><input type="radio" name="sites" value="all" checked /> Všechny, i ty přidané později</label>
+          <label><input type="radio" name="sites" value="some" /> Jen vybrané</label>
+          <div id="sites" hidden></div>
+        </fieldset>
+        <p>
+          Nic změnit nemůže. Přečtené údaje ale uvidí i provozovatel agenta. Přístup platí nejvýš
+          <span id="days"></span> dní a kdykoli ho zrušíš v hubu pod tlačítkem Správa přístupu.
+        </p>
+        <div class="actions">
+          <button id="approve" class="primary">Povolit čtení</button>
+          <button id="deny" type="button">Odmítnout</button>
+        </div>
+      </form>
+    </main>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-a97623d89cbeb450950f2b589c55c6a6e33e5876 security-watch 050d6f453512f1f2c48d622fea0db0e2375c0723
+20805d1ba8385acc9dcd608d3899f047c2e75290 security-watch 050d6f453512f1f2c48d622fea0db0e2375c0723
 .github/workflows/ci.yml
 THIRD-PARTY.md
 LICENSE
@@ -66,19 +66,31 @@ migrations/0034_passkey_enrollment.sql
 migrations/0035_retired_projects.sql
 migrations/0036_retention.sql
 migrations/0037_recovery.sql
+migrations/0038_mcp_oauth.sql
+migrations/0039_site_groups.sql
+migrations/0040_page_checks.sql
+migrations/0041_watched_jobs.sql
+migrations/0042_outage_deploy.sql
 package-lock.json
 package.json
 public/_headers
+public/agenti.js
 public/app.js
 public/costs.js
 public/feedback.css
 public/feedback.js
 public/hub.css
 public/index.html
+public/passkey-zarizeni.js
 public/passkey.js
+public/pridat.js
+public/pripojit.html
+public/pripojit.js
 public/questions.js
 public/releases.js
 public/schranka.js
+public/skupiny.js
+public/ulohy.js
 public/work.js
 scripts/aktualizace-kopie.mjs
 scripts/aktualizace.mjs
@@ -115,6 +127,8 @@ src/cf/auto.ts
 src/cf/client.ts
 src/cf/config.ts
 src/cf/cron.ts
+src/cf/deploys.ts
+src/cf/discover.ts
 src/cf/inventory.ts
 src/cf/preferences.ts
 src/cf/snapshot.ts
@@ -132,16 +146,21 @@ src/focus.ts
 src/ga4.ts
 src/github-billing.ts
 src/google.ts
+src/groups.ts
 src/gsc.ts
 src/guidance.ts
 src/health.ts
 src/http.ts
 src/index.ts
 src/install.ts
+src/jobs.ts
 src/keys.ts
 src/matomo.ts
 src/mcp.ts
 src/metrics.ts
+src/oauth.ts
+src/outage.ts
+src/page-text.ts
 src/passkey.ts
 src/proposal.ts
 src/redact.ts
@@ -185,6 +204,7 @@ test/findings.test.ts
 test/ga4.test.ts
 test/health.test.ts
 test/hlaseni.test.ts
+test/hledani-webu.test.ts
 test/http.test.ts
 test/instalace-cli.test.ts
 test/instalace.test.ts
@@ -196,6 +216,7 @@ test/matomo.test.ts
 test/mcp-gsc.test.ts
 test/measurement-scope.test.ts
 test/naklady.test.ts
+test/oauth.test.ts
 test/obdobi.test.ts
 test/odpoved.test.ts
 test/osm-poruch.test.ts
@@ -205,6 +226,7 @@ test/posudek-propojeni.test.ts
 test/povinna-mereni.test.ts
 test/predani.test.ts
 test/prehled-posouzeni.test.ts
+test/pricina-vypadku.test.ts
 test/pristupy.test.ts
 test/propojeni.test.ts
 test/registrace.test.ts
@@ -213,10 +235,13 @@ test/retention.test.ts
 test/runtime.ts
 test/security-digest.test.ts
 test/silence-registry.test.ts
+test/skupiny.test.ts
 test/summary-fixture.ts
+test/text-a-odezva.test.ts
 test/ukazka-mereni.sql
 test/ukazka.sql
 test/ukazka.test.ts
+test/ulohy.test.ts
 test/upgrade.test.ts
 test/verze.test.ts
 test/web-odpoved.test.ts

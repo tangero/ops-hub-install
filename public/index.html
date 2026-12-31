@@ -12,10 +12,15 @@
     <script defer src="/feedback.js"></script>
     <script defer src="/schranka.js"></script>
     <script defer src="/questions.js"></script>
+    <script defer src="/passkey-zarizeni.js"></script>
     <script defer src="/passkey.js"></script>
     <script defer src="/releases.js"></script>
     <script defer src="/costs.js"></script>
     <script defer src="/work.js"></script>
+    <script defer src="/agenti.js"></script>
+    <script defer src="/pridat.js"></script>
+    <script defer src="/skupiny.js"></script>
+    <script defer src="/ulohy.js"></script>
   </head>
   <body>
     <header>
@@ -38,6 +43,7 @@
         </h1>
         <span class="meta" role="status" id="meta">Načítám přehled…</span>
         <button id="refresh" type="button" title="Načíst aktuální stav">Obnovit</button>
+        <button id="connectAgent" type="button" hidden>Připojit AI agenta</button>
         <button id="access" hidden>Správa přístupu</button>
         <button id="reportBug" data-feedback="hub" type="button" aria-haspopup="dialog"
           aria-label="Nahlásit chybu nebo navrhnout funkci"
@@ -123,12 +129,12 @@
         </section>
         <section id="sites" class="view">
           <h2 class="onlyReader">Stav webů. Vyber web nebo hodnotu pro podrobnosti.</h2>
-          <form id="addSite" hidden>
-            <label for="newSite">Přidat web</label>
-            <input id="newSite" placeholder="example.com" required maxlength="300" autocomplete="off" autocapitalize="none" spellcheck="false" />
-            <button class="primary">Přidat</button>
+          <div id="addSite" hidden>
+            <button type="button" class="primary" id="openAdd">Přidat web nebo službu</button>
             <button type="button" id="editSites">Správa webů</button>
-          </form>
+            <button type="button" id="editGroups">Skupiny webů</button>
+            <button type="button" id="editJobs">Pravidelné úlohy</button>
+          </div>
           <p id="siteResult" role="status" hidden></p>
           <div id="matrix-wrap" tabindex="0" role="region" aria-label="Porovnání webů">
             <table id="matrix" hidden>
@@ -139,6 +145,9 @@
           <p class="hint legend">
             Návštěvy a AI roboti jsou součet za 7 dní se změnou proti předchozím 7 dnům. Roboti ukazují podíl
             nežádoucích na provozu za poslední celý den. Podrobnosti otevřeš kliknutím na hodnotu.
+            <span id="groupLegend" hidden
+              >Skupina ukazuje nejhorší stav uvnitř a web, kterého se týká. Rozbal ji a uvidíš hodnoty jednotlivých webů.</span
+            >
           </p>
           <section class="detail" id="detail" tabindex="-1" hidden></section>
         </section>

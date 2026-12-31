@@ -8,6 +8,7 @@ import { runUsage } from "./cf/usage";
 import { runInventory } from "./cf/inventory";
 import { disableAccounts, runAmbersight } from "./accounts";
 import { mcp } from "./mcp";
+import { handleAgents, handleOauth } from "./oauth";
 import { runGsc, searchKinds } from "./gsc";
 import { cleanup } from "./retention";
 import { definitionScope } from "./definition-scope";
@@ -20,9 +21,13 @@ import { checkSilence } from "./silence";
 import { channelStates, notificationReport, sendTest } from "./alerts";
 import { parseInventory, parseSites, parseStoredSites, syncRegistry } from "./registry";
 import { changeSites, rememberAddress, siteList, withAddress } from "./sites";
+import { changeGroups } from "./groups";
+import { handleJobs, ping } from "./jobs";
 import { overview, projectDetail, listAlerts } from "./api";
 import { runWebConnector } from "./web";
 import { ACCOUNT_CRON, withCfToken } from "./cf/auto";
+import { explainOutages } from "./cf/deploys";
+import { findSites, probeSites } from "./cf/discover";
 import { runGa4Connector } from "./ga4";
 import { runMatomoConnector } from "./matomo";
 import { AI_INTERVAL_MIN, runAiConnector } from "./ai";
@@ -72,18 +77,19 @@ async function oncePer(env: Env, action: "verify" | "test" | "release", ms: numb
   return !!lock.meta.changes;
 }
 
-/** Změna seznamu platí hned: registr se přepíše v odpovědi, nový web se změří za ní. */
+/** Změna seznamu platí hned: registr se přepíše v odpovědi, nový nebo jinak nastavený web se změří za ní. */
 async function handleSites(req: Request, env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) {
   if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
   if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
-  const parsed = await readJson(req, 2048);
+  const parsed = await readJson(req, 16_384);
   if ("error" in parsed) return parsed.error;
   const now = new Date();
   const result = await changeSites(env.DB, parsed.body, now);
   if ("error" in result) return json({ error: result.error }, result.status);
   // Uložený seznam převezme nejpozději další cron, i kdyby se teď převzít nepodařil.
   const active = await runRegistry(env, now, null);
-  if (active && (parsed.body as { add?: unknown }).add !== undefined) {
+  // Víc webů najednou změří až cron, jinak by odpověď přesáhla limit požadavků tarifu Free.
+  if (active && (result.ids?.length ?? 1) === 1 && ["add", "set"].some((k) => (parsed.body as Record<string, unknown>)[k] !== undefined)) {
     const measured = runWebConnector(env.DB, now, result.id).catch((e) => console.error(safeError(e, env)));
     if (ctx) ctx.waitUntil(measured);
     else await measured;
@@ -93,7 +99,29 @@ async function handleSites(req: Request, env: Env, ctx?: Pick<ExecutionContext, 
     await env.DB.prepare("DELETE FROM checks_current WHERE project_id=? AND source IN ('hub-inventory','hub-ai')")
       .bind(result.id)
       .run();
-  return json({ id: result.id, active, sites: await siteList(env.DB, true) });
+  return json({ ...result, active, sites: await siteList(env.DB, true) });
+}
+
+/** Skupiny jsou v D1 u všech druhů hubu, i když je seznam webů jinde. */
+async function handleGroups(req: Request, env: Env) {
+  if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
+  if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
+  const parsed = await readJson(req, 16_384);
+  if ("error" in parsed) return parsed.error;
+  const result = await changeGroups(env.DB, parsed.body);
+  return "error" in result ? json({ error: result.error }, result.status) : json(result);
+}
+
+/** Nabídka webů z Cloudflare a jejich zkouška. Hub při tom nic neukládá. */
+async function handleFind(req: Request, env: Env, probe: boolean) {
+  if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
+  if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
+  const parsed = await readJson(req, 4096);
+  if ("error" in parsed) return parsed.error;
+  const result = probe
+    ? await probeSites((parsed.body as { urls?: unknown } | null)?.urls)
+    : await findSites(env, new URL(req.url).hostname);
+  return json(result, "error" in result ? (probe ? 400 : 502) : 200);
 }
 
 export async function handleFetch(
@@ -135,11 +163,20 @@ export async function handleFetch(
       return json({ error: "Seznam verzí se z GitHubu nepodařilo načíst. Zkus to za chvíli, hub ho jinak čte sám každou hodinu." }, 502);
     return json({ release: await releaseState(env, sites === null) });
   }
+  // Včetně neúplné adresy, aby odpověď neprozradila, co v ní chybí.
+  if (/^\/v1\/ping(?:\/|$)/.test(url.pathname)) return ping(req, env);
+  if (url.pathname === "/v1/jobs") return handleJobs(req, env);
+  if (url.pathname === "/v1/groups") return handleGroups(req, env);
   if (url.pathname === "/v1/sites" && sites === null) return handleSites(req, env, ctx);
+  if (["/v1/sites/find", "/v1/sites/probe"].includes(url.pathname) && sites === null)
+    return handleFind(req, env, url.pathname.endsWith("probe"));
   if (/^\/v1\/passkey(?:\/|$)/.test(url.pathname) && sites === null) return handlePasskey(req, env);
   if (url.pathname === "/v1/feedback") return submitFeedback(req,env);
   if (url.pathname === "/v1/feedback/inbox") return manageFeedback(req,env);
   if (url.pathname === "/v1/mcp") return mcp(req, env);
+  if (url.pathname === "/v1/agents" || url.pathname.startsWith("/v1/agents/")) return handleAgents(req, env);
+  const oauth = await handleOauth(req, env);
+  if (oauth) return oauth;
   if (url.pathname === "/v1/report") {
     if (req.method !== "POST") return json({ error: "jen POST" }, 405);
     return handleReport(req, env);
@@ -349,9 +386,10 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
     if (!ok) running = false;
     return ok;
   };
+  const meter = { requests: 0 };
   const results = [
     await runRegistry(env, now, sites, verify),
-    core(await runJob(env, "web", now, 0, () => runWebConnector(env.DB, now))),
+    core(await runJob(env, "web", now, 0, () => runWebConnector(env.DB, now, null, meter))),
     // Bez klíče se úloha ani nezapíše, aby po jeho doplnění běžela hned v dalším běhu cronu.
     env.DOMAINS_ENABLED !== "1" ||
       (await runJob(env, "domains", now, 0, () => runDomains(env.DB, now, verify))),
@@ -409,7 +447,10 @@ export async function handleScheduled(env: Env, now = new Date(), sites?: Sites,
     verify ||
       (await runJob(env, "retention", now, DAY_MS, () => cleanup(env, now))),
     !digest || (await runJob(env, "digest", now, 0, () => sendDigest(env, now))),
-    verify || core(await runJob(env, "notify", now, 0, () => notificationReport(env, now))),
+    verify || core(await runJob(env, "notify", now, 0, async () => {
+      await explainOutages(env, now, meter.requests);
+      return notificationReport(env, now);
+    })),
     separateBilling ||
       !env.CF_BILLING_TOKEN ||
       (await runJob(env, "cloudflare-billing", now, interval(DAY_MS), () => runBilling(env, now, "cloudflare-billing"))),

@@ -888,6 +888,174 @@ try {
     await ctx.close();
   }
   console.log("Ověřen formulář a správa podnětů na syntetických datech v šířkách 1366, 390 a 320 px.");
+  // Skupiny webů: jeden řádek s nejhorším stavem, rozbalení, obnova, správa a čtenář.
+  execute("execute", "hub-test", "--command", `
+    INSERT INTO projects(id,name,repo,level,tier,url,ga4_property,updated_at) VALUES
+      ('g1','example.com','dilna',2,'weby','https://example.com/','1',datetime('now')),
+      ('g2','ai.example.com','dilna-ai',2,'weby','https://ai.example.com/',NULL,datetime('now')),
+      ('g3','kurzy-pro-zacatecniky.example.com','kurzy',2,'weby','https://kurzy-pro-zacatecniky.example.com/',NULL,datetime('now')),
+      ('g4','jiny.workers.dev','jiny',2,'weby','https://jiny.workers.dev/',NULL,datetime('now'));
+    INSERT INTO checks_current(project_id,check_id,area,source,state,message,observed_at,changed_at,written_at)
+      SELECT id,'web.uptime','web','hub-web',CASE id WHEN 'g3' THEN 'fail' ELSE 'ok' END,CASE id WHEN 'g3' THEN 'HTTP 503' ELSE 'HTTP 200' END,
+      datetime('now'),datetime('now'),datetime('now') FROM projects WHERE id LIKE 'g_';`);
+  for (const width of [1440, 390, 320]) {
+    const ctx = await browser.newContext({ locale: "cs-CZ", viewport: { width, height: 865 } });
+    const enter = async (key, role) => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(7500);
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(base);
+      await page.fill("#token", key);
+      await page.click("#login button");
+      await page.getByText(role, { exact: true }).waitFor();
+      await page.waitForSelector("#matrix tbody tr");
+      return page;
+    };
+    const page = await enter(write, "Režim správce");
+    const rows = page.locator("#matrix > tbody > tr:not(.explain):visible");
+    const shot = async (name) => {
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      const wide = await page
+        .locator("#matrix-wrap, #matrix td, #inspector[open]")
+        .evaluateAll((all) => all.filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth + 1).map((n) => n.id || n.className || n.tagName));
+      assert.deepEqual(wide, [], name + " v šířce " + width + " px");
+      await page.screenshot({ path: output + "/skupiny-" + name + width + ".png" });
+    };
+    const group = page.locator("#matrix tr.group"),
+      toggle = group.locator("button.groupToggle"),
+      member = page.locator("#matrix tr.member").filter({ hasText: "kurzy-pro-zacatecniky" });
+    const refresh = async () => {
+      await page.click("#refresh");
+      await page.waitForSelector("#refresh:enabled");
+    };
+    // Tři weby ukázky jsou samostatné, dílna je jeden řádek a sdílený hosting se neseskupuje.
+    assert.equal(await rows.count(), 5);
+    assert.match(await toggle.innerText(), /example\.com\s+3 weby/);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.match(await group.locator(".state").innerText(), /problém\s+kurzy-pro-zacatecniky\.example\.com/);
+    if (width === 1440) {
+      assert.ok((await group.boundingBox()).height <= 48);
+      assert.match(await group.innerText(), /u webů/);
+    }
+    await shot("sbalene");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await rows.count(), 8);
+    await member.locator('[data-key="g3|"]').click();
+    await page.locator("#matrix tr.explain").getByText("HTTP 503").waitFor();
+    await shot("rozbalene");
+    // Obnova dat nesmí skupinu sbalit, zavřít vysvětlení ani vzít zaměření klávesnici.
+    await toggle.focus();
+    const old = await toggle.elementHandle();
+    await page.evaluate(() => load());
+    assert.equal(await old.evaluate((node) => node.isConnected), false);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await rows.count(), 8);
+    assert.equal(await page.locator("#matrix tr.explain").count(), 1);
+    assert.equal(await toggle.evaluate((node) => node === document.activeElement), true);
+    // Návrat z podrobností webu ve sbalené skupině ho zase ukáže.
+    await member.locator("a").click();
+    await page.waitForSelector("#detail:not([hidden])");
+    await toggle.click();
+    assert.equal(await page.locator("#matrix tr.explain").count(), 0);
+    assert.equal(await rows.count(), 5);
+    await page.click("#detail .returnSite");
+    assert.equal(await member.locator("a").evaluate((node) => node === document.activeElement), true);
+    await toggle.press("Space");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    if (width === 1440) {
+      // Plná tabulka s dalšími oblastmi na hranicích rozložení, skupina sbalená i rozbalená.
+      await page.route("**/v1/overview", async (r) => {
+        const response = await r.fetch(), body = await response.json();
+        body.areas.push("Cloudflare", "Domény", "Google", "bezpečnost");
+        body.groups[0].name = "Dílna a všechny její kurzy s velmi dlouhým jménem skupiny";
+        for (const p of body.projects.filter((x) => x.group)) {
+          Object.assign(p.cells, { Cloudflare: { state: "ok" }, "Domény": { state: "warn" }, Google: { state: p.id === "g2" ? "fail" : "ok" }, "bezpečnost": { state: "ok" } });
+          p.to_review = p.open_advisories = 2;
+        }
+        await r.fulfill({ response, json: body });
+      }, { times: 1 });
+      await refresh();
+      assert.match(await group.locator(".moreAreas").innerText(), /Google · problém\s+a další\s1/);
+      assert.match(await group.innerText(), /k posouzení/);
+      for (const viewport of [320, 660, 1149, 1150, 1240, 1440]) {
+        await page.setViewportSize({ width: viewport, height: 865 });
+        for (const name of ["plne", "plne-rozbalene"]) {
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport);
+          const wide = await page.locator("#matrix-wrap, #matrix td").evaluateAll((all) => all.filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth + 1).map((n) => n.className || n.id));
+          assert.deepEqual(wide, [], name + " v šířce " + viewport + " px");
+          // Dlouhé jméno se zkrátí, počet webů nesmí zajet do vedlejšího sloupce.
+          assert.ok(await toggle.evaluate((b) => b.getBoundingClientRect().right <= b.closest("td").getBoundingClientRect().right + 1));
+          await page.screenshot({ path: output + "/skupiny-" + name + viewport + ".png", fullPage: true });
+          await toggle.click();
+        }
+      }
+      await refresh();
+    }
+    const reader = await enter(read, "Jen čtení");
+    assert.equal(await reader.locator("#editGroups").isVisible(), false);
+    await reader.locator("#matrix button.groupToggle").click();
+    assert.equal(await reader.locator("#matrix tr.member:visible").count(), 3);
+    await reader.close();
+    // Správa: přejmenování, vyjmutí, návrat k doméně a vlastní skupina.
+    assert.equal(await page.locator("#openAdd").isVisible(), false);
+    await page.click("#editGroups");
+    await shot("sprava");
+    await page.getByRole("button", { name: "Přejmenovat example.com" }).click();
+    await page.fill("#groupName", "Moje <b>dílna</b>");
+    await page.keyboard.press("Enter");
+    await page.getByText("Skupina se teď jmenuje Moje <b>dílna</b>.").waitFor();
+    await toggle.filter({ hasText: "Moje <b>dílna</b>" }).waitFor();
+    assert.equal(await page.locator("#matrix b, #inspector b").count(), 0);
+    await page.getByRole("button", { name: "Přesunout ai.example.com" }).click();
+    await page.selectOption("#moveTo", "");
+    await shot("presun");
+    await page.click("#inspector .primary");
+    await page.getByText("ai.example.com je samostatně.", { exact: true }).waitFor();
+    await toggle.filter({ hasText: "2 weby" }).waitFor();
+    await page.getByRole("button", { name: "Přesunout ai.example.com" }).click();
+    await page.selectOption("#moveTo", "auto");
+    await page.click("#inspector .primary");
+    await page.getByText("ai.example.com patří do skupiny").waitFor();
+    // Otevřené vysvětlení webu nesmí po přesunu do sbalené skupiny viset pod jejím řádkem.
+    await page.locator('[data-key="g4|web"]').evaluate((b) => b.click());
+    assert.equal(await page.locator("#matrix tr.explain").count(), 1);
+    await page.getByRole("button", { name: "Přesunout jiny.workers.dev" }).click();
+    await page.getByRole("button", { name: "Založit s ním novou skupinu" }).click();
+    await page.fill("#groupName", "Zkoušky");
+    await page.click("#inspector .primary");
+    await page.getByText("Skupina potřebuje aspoň dva weby.").waitFor();
+    await page.getByRole("checkbox", { name: /^ai\.example\.com/ }).check();
+    await shot("nova");
+    await page.click("#inspector .primary");
+    await page.getByText("Skupina Zkoušky je založená.").waitFor();
+    await toggle.filter({ hasText: "Zkoušky" }).waitFor();
+    assert.equal(await page.locator("#matrix tr.explain").count(), 0);
+    await page.getByRole("button", { name: "Přesunout ai.example.com" }).click();
+    await page.selectOption("#moveTo", "g:example.com");
+    await page.click("#inspector .primary");
+    await page.getByText("Skupina Zkoušky se už neukazuje, zbyl v ní jediný web.").waitFor();
+    // Web ve skryté skupině jde osamostatnit natrvalo, i když už samostatně vypadá.
+    await page.getByRole("button", { name: "Přesunout jiny.workers.dev" }).click();
+    await page.click("#inspector .primary");
+    await page.getByText("jiny.workers.dev je samostatně.", { exact: true }).waitFor();
+    // Neuložená změna se nesmí tvářit jako hotová.
+    await page.getByRole("button", { name: /^Přejmenovat Moje/ }).click();
+    await page.route("**/v1/groups", (r) => r.fulfill({ status: 404, json: { error: "Tato skupina už neexistuje." } }), { times: 1 });
+    await page.fill("#groupName", "example.com");
+    await page.click("#inspector .primary");
+    await page.getByText("Tato skupina už neexistuje.").waitFor();
+    await page.click("#inspector .primary");
+    await page.getByText("Skupina se teď jmenuje example.com.").waitFor();
+    // Další šířka začne ve stejném stavu.
+    for (const id of ["g2", "g4"]) await page.evaluate((auto) => api("/v1/groups", { auto }), id);
+    await page.click("#close");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "editGroups");
+    await refresh();
+    await ctx.close();
+  }
+  console.log("Ověřeny skupiny webů v přehledu a jejich správa v šířkách 1440, 390 a 320 px.");
   // Stejná dočasná instalace, kterou si může spustit zájemce bez klíčů nebo účtů.
   const { startDemo } = await import("./ukazka.mjs");
   const demo = await startDemo();

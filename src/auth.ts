@@ -160,7 +160,7 @@ export async function session(req: Request, env: Env, hash = false): Promise<str
   return row ? (hash ? otisk : row.id) : null;
 }
 
-function validWriteToken(token: string, env: Env) {
+export function validWriteToken(token: string, env: Env) {
   const write = env.WRITE_TOKEN;
   return (
     !!write &&
@@ -197,6 +197,12 @@ export async function author(req: Request, env: Env): Promise<string | null> {
   if (await session(req, env)) return "vlastník (passkey)";
   return accessOwner(req, env);
 }
+
+/** Má hub vůbec někoho, kdo smí potvrdit připojení agenta? */
+export const canAdminister = (env: Env) =>
+  env.PASSKEYS === true ||
+  (!!env.WRITE_TOKEN && validWriteToken(env.WRITE_TOKEN, env)) ||
+  !!(env.ACCESS_WRITERS?.trim() && env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD);
 
 async function accessOwner(req: Request, env: Env) {
   const jwt = req.headers.get("Cf-Access-Jwt-Assertion");
