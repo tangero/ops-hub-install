@@ -115,6 +115,13 @@ a:hover {
   gap: 10px;
   margin: 0 0 14px;
 }
+.connectAccount {
+  margin: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+.connectAccount li {
+  margin: 0.4rem 0;
+}
 :is(#foundSites, #groupSites) {
   list-style: none;
   padding: 0;

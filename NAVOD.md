@@ -67,7 +67,7 @@ Soubory `weby.yml`, `wrangler.toml` a `.dev.vars` jsou jen na tvém počítači.
 
 ## Změna webů
 
-**Na stránce hubu** přidáš weby volbou *Weby → Přidat web nebo službu*. Hub najde domény, Workery a projekty Pages v tvém účtu Cloudflare a projekty na Vercelu, vyzkouší je a odpovídající zaškrtne. Zkušební adresy nechá na tobě. Funguje to stejně po instalaci tlačítkem i z terminálu, účty připojíš podle části [Hledání webů](#hledání-webů). Weby odjinud a subdomény, které v nabídce chybí, vlož jako seznam, každou adresu na nový řádek. Hlídat se začnou až po stisku *Přidat*.
+**Na stránce hubu** přidáš weby volbou *Weby → Přidat web nebo službu*. Dokud v kopii z tlačítka žádný web nemáš, otevře se okno samo. Když chybí připojení ke Cloudflare nebo Vercelu, ukáže postup. Hub najde domény, Workery a projekty Pages v tvém účtu Cloudflare a projekty na Vercelu, vyzkouší je a odpovídající zaškrtne. Zkušební adresy nechá na tobě. Funguje to stejně po instalaci tlačítkem i z terminálu, účty připojíš podle části [Hledání webů](#hledání-webů). Weby odjinud a subdomény, které v nabídce chybí, vlož jako seznam, každou adresu na nový řádek. Hlídat se začnou až po stisku *Přidat*.
 
 Pro pozastavení nebo odebrání otevři *Weby → Správa webů*. Po volbě *Pozastavit* se měření a příjem hlášení zastaví. Tlačítkem *Obnovit hlídání* vrátíš stejný web s historií a původním klíčem. Volba *Odebrat* vyžaduje druhé potvrzení. Odvolá klíč, oddělí historii a vyhradí původní ID. Pokud později přidáš stejnou adresu, hub jí přidělí jiné ID.
 
@@ -99,9 +99,9 @@ Volitelná adresa `health_url` má vracet JSON do 64 KiB. Vyzkoušej třeba `{"s
 
 **Vercel.** Hub potřebuje vlastní integraci s právem jen číst. Osobní token nepoužívej, umí projekty i měnit a mazat.
 
-1. Ve Vercelu otevři [Integrations Console](https://vercel.com/dashboard/integrations/console) a založ integraci. U oprávnění **Project** zvol **Read**, ostatní nech vypnutá. Zveřejňovat ji nemusíš.
-2. Nainstaluj ji do svého týmu a vyber projekty, které má hub vidět. Identifikátor instalace začíná `icfg_`, najdeš ho v adrese stránky s nastavením nainstalované integrace.
-3. V kopii z tlačítka otevři u Workeru *Settings → Variables and Secrets* a přidej `VERCEL_CLIENT_ID` a `VERCEL_INSTALLATION` jako text a `VERCEL_CLIENT_SECRET` jako *Secret*. Po instalaci z terminálu patří první dva do `[vars]` ve `wrangler.toml` a tajný klíč uložíš příkazem `npm run wrangler -- secret put VERCEL_CLIENT_SECRET`.
+1. Ve Vercelu otevři [Integrations Console](https://vercel.com/dashboard/integrations/console) a založ integraci. Do povinného pole **Redirect URL** zadej adresu svého hubu. U oprávnění **Project** zvol **Read**, ostatní nech vypnutá. Zveřejňovat ji nemusíš.
+2. Nainstaluj ji do svého týmu a vyber projekty, které má hub vidět. Vercel pak otevře tvůj hub. Z adresy toho okna si opiš `configurationId`, identifikátor instalace začínající `icfg_`. Okno pak můžeš zavřít.
+3. V kopii z tlačítka otevři u Workeru *Settings → Variables and Secrets* a přidej `VERCEL_CLIENT_ID` a `VERCEL_INSTALLATION` jako text a `VERCEL_CLIENT_SECRET` jako *Secret*. Po instalaci z terminálu patří první dva do `[vars]` ve `wrangler.toml` a tajný klíč uložíš příkazem `npm run wrangler -- secret put VERCEL_CLIENT_SECRET`. Změnu ve `wrangler.toml` pak nasaď příkazem `npm run vydat`.
 
 Hub si při každém hledání vyžádá [klíč platný hodinu](https://vercel.com/docs/integrations/create-integration/short-lived-access-tokens) a neukládá ho. Pokud už přes integraci čteš [náklady](#náklady-na-služby), stačí jí přidat oprávnění Project pro čtení a změnu ve Vercelu potvrdit.
 

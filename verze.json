@@ -1,5 +1,16 @@
 [
   {
+    "verze": "2027.1.1",
+    "nazev": "První kroky po instalaci",
+    "novinky": [
+      "Po prvním přihlášení se samo otevře okno pro přidání webů. Když chybí připojení ke Cloudflare nebo Vercelu, ukáže přesný postup i odkaz."
+    ],
+    "opravy": [
+      "Návod na připojení Vercelu nově obsahuje adresu pro návrat (Redirect URL). Bez ní se integrace nedala založit."
+    ],
+    "udelej": []
+  },
+  {
     "verze": "2026.12.31.3",
     "nazev": "Weby z Cloudflare a Vercelu ve všech instalacích",
     "novinky": [

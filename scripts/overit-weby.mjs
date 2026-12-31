@@ -100,7 +100,35 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       await page.screenshot({ path: join(output, `weby-${name}-${width}.png`) });
     };
+    // Nový správce dostane okno pro přidání webů sám i s postupem připojení.
+    await page.getByRole("heading", { name: "Vítej, začneme tvými weby" }).waitFor();
+    await page.getByText("Zatím není připojený žádný účet").waitFor();
+    assert.deepEqual(await page.locator(".connectAccount").evaluateAll((all) => all.map((d) => d.open)), [true, false]);
+    assert.match(await page.getByRole("link", { name: "Vytvoř klíč jen pro čtení" }).getAttribute("href"), /^https:\/\/dash\.cloudflare\.com\//);
+    await fits("vitej");
+    await page.locator("summary", { hasText: "Připojit Vercel" }).click();
+    await page.locator(".connectAccount", { hasText: "Redirect URL" }).getByText(base, { exact: true }).waitFor();
+    await page.click("#close");
+    // S připojeným účtem okno jen nabídne hledání, spustí ho až kliknutí.
+    const asked = [];
+    await page.route("**/v1/sites/find", (r) => {
+      asked.push(r.request().postDataJSON());
+      return r.fulfill({ json: { items: [], hidden: { watched: 0, paused: 0, retired: 0 }, problems: [], missing: ["Vercel"] } });
+    });
+    await page.reload();
+    await page.fill("#token", write);
+    await page.click("#login button");
+    await page.getByRole("button", { name: "Najít moje weby" }).waitFor();
+    assert.deepEqual(asked, [{ check: true }]);
+    await page.getByRole("button", { name: "Najít moje weby" }).click();
+    await page.getByText("Žádný další web jsem nenašel.").waitFor();
+    assert.deepEqual(asked, [{ check: true }, {}]);
+    await page.unroute("**/v1/sites/find");
+    await page.click("#close");
+    // Obnova dat zavřené okno znovu neotevře.
+    await page.click("#refresh");
     await page.getByText("Zatím nehlídám žádný web.").waitFor();
+    assert.equal(await page.locator("#inspector").evaluate((d) => d.open), false);
     assert.equal(await page.locator("#editSites").isVisible(), false);
     assert.equal(await page.locator("#editJobs").isVisible(), false);
     await fits("prazdny");
@@ -132,7 +160,7 @@ try {
     assert.equal(await page.locator("#silent").isVisible(), true);
     // Bez připojených účtů hub řekne proč nic nenabízí a ruční zadání funguje dál.
     await page.click("#openAdd");
-    await page.getByText("Chybí klíč ke Cloudflare").waitFor();
+    await page.getByText("Zatím není připojený žádný účet").waitFor();
     await page.fill("#newSites", "http://example.com");
     await page.click("#addSites .primary");
     await page.getByText("Hub měří jen weby s https://.").waitFor();
@@ -142,17 +170,28 @@ try {
     await page.route("**/v1/sites/find", (r) => r.fulfill({ json: {
       items: offered.map(([name, , trial]) => ({ name, url: `https://${name}/`, from: trial ? "Pages" : "Workers", trial })),
       hidden: { watched: 2, paused: 0, retired: 1 }, problems: ["Domény Workerů se nepodařilo načíst."], missing: ["Vercel"],
-    } }), { times: 1 });
+    } }), { times: 2 });
     await page.route("**/v1/sites/probe", (r) => r.fulfill({ json: {
       results: offered.map(([name, state]) => ({ url: `https://${name}/`, state, message: state === "ok" ? "HTTP 200" : "HTTP 500" })),
-    } }), { times: 1 });
+    } }), { times: 2 });
     await page.click("#openAdd");
     await page.getByText("zkušební jsem nechal na tobě").waitFor();
-    await page.getByText("Vercel zatím není připojený.").waitFor();
+    await page.getByText("Připojit Vercel").waitFor();
     assert.deepEqual(await page.locator("#foundSites input").evaluateAll((all) => all.map((x) => x.checked)), [true, false, false]);
     await page.fill("#newSites", "b.cz, https://c.cz/akce,2026.html");
     await page.getByRole("button", { name: "Přidat vybrané (3)" }).waitFor();
     await fits("nabidka");
+    // Opakované hledání nechá ruční výběr i rozepsané adresy.
+    await page.locator("#foundSites input").nth(0).uncheck();
+    await page.locator("#foundSites input").nth(1).check();
+    await page.locator("summary", { hasText: "Připojit Vercel" }).click();
+    await page.getByRole("button", { name: "Mám hotovo, hledat znovu" }).click();
+    await page.getByText("zkušební jsem nechal na tobě").waitFor();
+    assert.deepEqual(await page.locator("#foundSites input").evaluateAll((all) => all.map((x) => x.checked)), [false, true, false]);
+    assert.equal(await page.inputValue("#newSites"), "b.cz, https://c.cz/akce,2026.html");
+    await page.locator("#foundSites input").nth(0).check();
+    await page.locator("#foundSites input").nth(1).uncheck();
+    await page.getByRole("button", { name: "Přidat vybrané (3)" }).waitFor();
     await page.route("**/v1/sites", (r) => {
       assert.deepEqual(r.request().postDataJSON().add, ["https://a.cz/", "b.cz", "https://c.cz/akce,2026.html"]);
       return r.fulfill({ status: 409, json: { error: "Seznam webů se mezitím změnil." } });
@@ -353,6 +392,11 @@ try {
     assert.equal(await page.locator("#matrix").isVisible(), false);
     await page.context().close();
   }
+  // Hub bez webů otevře okno pro přidání po každém načtení stránky.
+  const welcomed = async (p) => {
+    await p.getByRole("heading", { name: "Vítej, začneme tvými weby" }).waitFor();
+    await p.click("#close");
+  };
   // Passkey: virtuální zařízení v prohlížeči, první nastavení, odhlášení, přihlášení a další zařízení.
   for (const width of [1440, 390]) {
     const context = await browser.newContext({ locale: "cs-CZ", viewport: { width, height: 865 } });
@@ -383,10 +427,13 @@ try {
     await page.locator("#workspace").waitFor();
     await page.getByText("Režim správce", { exact: true }).waitFor();
     assert.match(await page.textContent("#codeDone"), width === 390 ? /RECOVERY_CODE/ : /SETUP_CODE/);
+    await page.locator("#addSites").getByText(width === 390 ? "RECOVERY_CODE" : "SETUP_CODE").waitFor();
+    await page.screenshot({ path: join(output, `passkey-vitej-${width}.png`) });
     // Přihlášení přežije obnovení stránky a skript ho nepřečte.
     await page.reload();
     await page.locator("#addSite").waitFor();
     assert.equal(await page.evaluate(() => document.cookie), "");
+    await welcomed(page);
     await page.click("#access");
     await page.locator("#devices li").first().waitFor();
     assert.equal(await page.getByRole("button", { name: "Použít klíč" }).isVisible(), false);
@@ -414,6 +461,7 @@ try {
       await page.goto(base);
       await page.locator("#addSite").waitFor();
     }
+    await welcomed(page);
     if (width === 390) {
       await page.click("#access");
       // Při obnově zaniklo původní zařízení. Přidáme druhé přes ověřenou relaci.
@@ -499,6 +547,7 @@ try {
       });
     assert.deepEqual((await (await list()).json()).result.tools.map((t) => t.name).sort(), ["list_projects", "project_status"]);
     const owner = await open(width, write);
+    await welcomed(owner);
     // Průvodce připojením: každý odkaz i prompt nese skutečnou adresu tohoto hubu.
     const address = base + "/v1/mcp";
     await owner.click("#connectAgent");

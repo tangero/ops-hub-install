@@ -567,6 +567,7 @@ async function refreshWork(overview, sequence) {
     showRelease(results[1].value.release ?? null);
   }
   showSiteTools();
+  if (results.every((r) => r.status === "fulfilled")) welcome();
   const unavailable = ["nálezy a změny", "měření"].filter((_, i) => results[i].status === "rejected");
   error.hidden = unavailable.length === 0;
   if (results[0].status === "rejected") {

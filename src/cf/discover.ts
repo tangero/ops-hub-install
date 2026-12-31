@@ -90,11 +90,12 @@ async function fromCloudflare(env: Env, key: string, add: Add, problems: string[
 }
 
 /** Weby z účtů Cloudflare a Vercel, které hub ještě nezná. Nic neukládá, výběr potvrzuje správce. */
-export async function findSites(env: Env, ownHost: string) {
+export async function findSites(env: Env, ownHost: string, checkOnly = false) {
   const key = env.CF_USAGE_TOKEN || env.CF_TOKEN,
     vercel = !!vercelAccess(env);
-  if (!key && !vercel)
-    return { error: "Chybí klíč ke Cloudflare i integrace pro Vercel, weby proto nenajdu. Připoj je podle návodu, oddíl Hledání webů, nebo vlož adresy ručně." };
+  const missing = [...(key ? [] : ["Cloudflare"]), ...(vercel ? [] : ["Vercel"])];
+  // Bez účtů není co hledat. Není to chyba, stránka ukáže, jak je připojit. Do účtů se chodí jen po kliknutí.
+  if (checkOnly || (!key && !vercel)) return { items: [], hidden: { watched: 0, paused: 0, retired: 0 }, problems: [], missing };
   // Neúplná nabídka je lepší než žádná, chybějící část ale musí být vidět.
   const problems: string[] = [];
   const found = new Map<string, Found>();
@@ -108,7 +109,7 @@ export async function findSites(env: Env, ownHost: string) {
     found.set(address(url), { url: url!, name, from, trial: isTrial(name) });
   };
   const cf = key ? await fromCloudflare(env, key, add, problems) : {};
-  if (cf.error && !vercel) return { error: cf.error };
+  if (cf.error && !vercel) return { error: cf.error, missing };
   if (cf.error) problems.push(`Weby z Cloudflare se nepodařilo načíst. ${cf.error}`);
   if (vercel) {
     try {
@@ -117,7 +118,7 @@ export async function findSites(env: Env, ownHost: string) {
       if (!read.complete) problems.push("Na Vercelu máš víc než 300 projektů, další jsem nenačetl. Chybějící adresy vlož ručně.");
     } catch (e) {
       const why = `Projekty z Vercelu se nepodařilo načíst. ${vercelReason(e)}`;
-      if (!key || cf.error) return { error: [cf.error, why].filter(Boolean).join(" ") };
+      if (!key || cf.error) return { error: [cf.error, why].filter(Boolean).join(" "), missing };
       problems.push(why);
     }
   }
@@ -134,7 +135,7 @@ export async function findSites(env: Env, ownHost: string) {
     .map(([a, item]) => ({ item, host: a, domain: parsed(a).domain ?? a }))
     .sort((a, b) => a.domain.localeCompare(b.domain) || a.host.length - b.host.length || a.host.localeCompare(b.host))
     .map(({ item }) => item);
-  return { items, hidden, problems, missing: [...(key ? [] : ["Cloudflare"]), ...(vercel ? [] : ["Vercel"])] };
+  return { items, hidden, problems, missing };
 }
 
 /** Vyzkouší, co z nabídky odpovídá. Výsledek se neukládá. */

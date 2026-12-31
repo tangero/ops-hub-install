@@ -674,9 +674,9 @@ async function api(path, body) {
     throw new Error("Pro zobrazení dat se přihlas.");
   }
   if (!r.ok) {
-    const message = (await r.json().catch(() => null))?.error;
+    const answer = await r.json().catch(() => null);
     const fallback = body ? "Zápis se nezdařil" : "Čtení se nezdařilo";
-    throw Object.assign(new Error(message || fallback + " (HTTP " + r.status + ")."), { status: r.status });
+    throw Object.assign(new Error(answer?.error || fallback + " (HTTP " + r.status + ")."), { status: r.status, answer });
   }
   const result = await r.json();
   if (key !== accessKey || version !== accessVersion) throw new Error("Mezitím se změnil přístup.");

@@ -1,5 +1,6 @@
 // Přidávání webů na stránce má každý druh hubu. Kde je seznam v souboru, stránka ho jen doplňuje.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
 import { makeDb } from "./d1-shim";
 import { createHub, handleScheduled, type Sites } from "../src/index";
 import type { Env } from "../src/types";
@@ -189,6 +190,11 @@ it("chyba Vercelu nezakryje weby z Cloudflare a řekne, co opravit", async () =>
   delete env.CF_TOKEN;
   expect(await call(null, "/v1/sites/find", {})).toMatchObject({ status: 502, body: { error: expect.stringContaining("Vercelu") } });
 });
-it("bez připojené služby řekne, jak ji připojit", async () => {
-  expect((await call(FILE, "/v1/sites/find", {})).body.error).toContain("Připoj je podle návodu");
+it("bez připojené služby řekne, co připojit, a z terminálu pošle do návodu", async () => {
+  for (const [sites, terminal] of [[FILE, true], [null, false], [undefined, false]] as const)
+    expect(await call(sites, "/v1/sites/find", {})).toMatchObject({ status: 200, body: { items: [], missing: ["Cloudflare", "Vercel"], terminal } });
+  // Předvyplněný klíč na stránce musí mít stejná oprávnění jako v návodu.
+  const link = /https:\/\/dash\.cloudflare\.com\/profile\/api-tokens[^)"]*/;
+  const guide = ["instalace/NAVOD.md", "NAVOD.md"].find((f) => existsSync(f))!;
+  expect(link.exec(readFileSync("public/pridat.js", "utf8"))![0]).toBe(link.exec(readFileSync(guide, "utf8"))![0]);
 });

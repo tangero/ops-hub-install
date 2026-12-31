@@ -33,8 +33,60 @@ function hiddenText({ watched, paused, retired }) {
   return parts.length ? "Nenabízím " + parts.join(", ") + "." : "";
 }
 
-async function showAddSites() {
-  const status = el("p", { role: "status", id: "findStatus" }, "Hledám weby ve tvých účtech…"),
+// Stejný odkaz jako v návodu, shodu hlídá test.
+const CF_KEY_LINK =
+  "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22page%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Ops%20hub";
+const GUIDE_LINK = "https://github.com/tangero/ops-hub-install/blob/main/NAVOD.md#hledání-webů";
+const newTab = (href, text) => el("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
+
+/** Postup připojení účtu. Klíče patří jen do nastavení Workeru, stránka je nepřijímá. */
+function connectSteps(service, terminal, first, again) {
+  const code = (text) => el("code", {}, text);
+  const settings = () =>
+    el("li", {}, "V Cloudflare otevři ", newTab("https://dash.cloudflare.com/?to=/:account/workers-and-pages", "Workers & Pages"),
+      ", vyber svůj hub a jdi do Settings → Variables and Secrets.");
+  const cloudflare = [
+    el("li", {}, newTab(CF_KEY_LINK, "Vytvoř klíč jen pro čtení"), ". Oprávnění jsou předvyplněná. Máš-li víc účtů, vyber jen ten, na kterém běží hub."),
+    settings(),
+    el("li", {}, "Přidej hodnotu typu Secret se jménem ", code("CF_TOKEN"), ", vlož klíč a potvrď nasazení."),
+  ];
+  const vercel = [
+    el("li", {}, "Ve Vercelu založ ", newTab("https://vercel.com/dashboard/integrations/console", "vlastní integraci"),
+      ". Do Redirect URL zadej ", code(location.origin), " a dej jí jediné oprávnění: Project pro čtení."),
+    el("li", {}, "Nainstaluj ji do svého týmu. Vercel pak otevře hub, z adresy toho okna si opiš ", code("configurationId"), " (začíná icfg_)."),
+    settings(),
+    el("li", {}, "Přidej ", code("VERCEL_CLIENT_ID"), " a ", code("VERCEL_INSTALLATION"), " (opsané icfg_…) jako text a ",
+      code("VERCEL_CLIENT_SECRET"), " jako Secret. Potvrď nasazení."),
+  ];
+  const box = /** @type {HTMLDetailsElement} */ (
+    el(
+      "details",
+      { class: "connectAccount" },
+      el("summary", {}, "Připojit " + service),
+      terminal
+        ? paragraph("Hub máš nainstalovaný z terminálu. Klíče ulož příkazem podle návodu a změnu nasaď přes npm run vydat.")
+        : el("ol", {}, service === "Cloudflare" ? cloudflare : vercel),
+      el("p", { class: "hint" }, "Klíč nevkládej na tuhle stránku. ", newTab(GUIDE_LINK, "Podrobný postup v návodu")),
+      button("Mám hotovo, hledat znovu", again),
+    )
+  );
+  // Většina uživatelů začíná s weby v Cloudflare, nováček proto vidí postup rovnou.
+  box.open = first && service === "Cloudflare";
+  return box;
+}
+
+/** Bez jediného webu nabídne přidání sám, typicky po prvním přihlášení. Jen jednou za otevření stránky a nikdy přes jiné okno. */
+let welcomed = false;
+function welcome() {
+  if (welcomed || !writable || !siteList || siteList.file || siteList.items.length || siteList.paused?.length || panel.open) return;
+  welcomed = true;
+  view("sites");
+  showAddSites(true);
+}
+
+/** `kept` přenáší rozepsané adresy a ruční výběr do opakovaného hledání. */
+async function showAddSites(first = false, /** @type {{ text: string, choice: Map<string, boolean> } | null} */ kept = null) {
+  const status = el("p", { role: "status", id: "findStatus" }, first && !kept ? "Zjišťuji, které účty máš připojené…" : "Hledám weby ve tvých účtech…"),
     found = el("ul", { id: "foundSites" }),
     notes = el("div", {}),
     error = el("p", { class: "err", role: "alert" }),
@@ -46,6 +98,9 @@ async function showAddSites() {
   const typed = () => [...new Set(input.value.split(/[,;]?\s+|[,;]$/).filter(Boolean))];
   /** @type {{ url: string, box: HTMLInputElement, note: HTMLElement, trial: boolean, touched: boolean }[]} */
   const rows = [];
+  const choice = new Map(kept?.choice);
+  input.value = kept?.text ?? "";
+  const again = () => showAddSites(first, { text: input.value, choice });
   let saving = false;
   const recount = () => {
     const n = rows.filter((r) => r.box.checked).length + typed().length;
@@ -55,6 +110,9 @@ async function showAddSites() {
   const form = el(
     "form",
     { class: "edit", id: "addSites" },
+    // Okno zakrývá stránku, pokyn odebrat jednorázový kód proto nesmí zůstat jen pod ním.
+    first && !$("#codeDone").hidden ? paragraph($("#codeDone").textContent) : "",
+    first ? paragraph("Vyber weby, které má hub hlídat. Ověří, jestli odpovídají, a když některý přestane, ukáže to v přehledu.") : "",
     status, found, notes,
     el("label", { for: "newSites" }, "Další adresy"),
     input,
@@ -63,7 +121,7 @@ async function showAddSites() {
   );
   input.oninput = recount;
   recount();
-  const mine = showPanel("Přidat web nebo službu", form);
+  const mine = showPanel(first ? "Vítej, začneme tvými weby" : "Přidat web nebo službu", form);
   const open = () => mine === requestId;
 
   form.onsubmit = async (e) => {
@@ -93,17 +151,32 @@ async function showAddSites() {
 
   let offer;
   try {
-    offer = await api("/v1/sites/find", {});
+    // Okno otevřené samo do účtů nesahá, hledá se až po kliknutí.
+    offer = await api("/v1/sites/find", first && !kept ? { check: true } : {});
   } catch (err) {
-    if (open()) status.textContent = err.status ? err.message : "Seznam webů se nepodařilo načíst. Vlož adresy ručně, nebo to zkus znovu.";
+    if (!open()) return;
+    status.textContent = err.status ? err.message : "Seznam webů se nepodařilo načíst. Vlož adresy ručně, nebo to zkus znovu.";
+    notes.replaceChildren(
+      button("Hledat znovu", again),
+      ...(err.answer?.missing ?? []).map((service) => connectSteps(service, err.answer.terminal, first, again)),
+    );
     return;
   }
   if (!open()) return;
   notes.replaceChildren(
     ...offer.problems.map((p) => el("p", { class: "err" }, p)),
     hiddenText(offer.hidden) ? el("p", { class: "hint" }, hiddenText(offer.hidden)) : "",
-    offer.missing.length ? el("p", { class: "hint" }, offer.missing.join(" a ") + " zatím není připojený. Postup je v návodu, oddíl Hledání webů.") : "",
+    ...offer.missing.map((service) => connectSteps(service, offer.terminal, first, again)),
   );
+  if (offer.missing.length === 2) {
+    status.textContent = "Zatím není připojený žádný účet, ve kterém bych weby hledal. Připoj ho podle postupu, nebo vlož adresy ručně.";
+    return;
+  }
+  if (first && !kept) {
+    status.textContent = "Weby umím najít v připojeném účtu, nebo vlož adresy ručně.";
+    notes.prepend(button("Najít moje weby", again));
+    return;
+  }
   if (!offer.items.length) {
     status.textContent = offer.problems.length ? "Žádný další web jsem nenašel, seznam ale není úplný." : "Žádný další web jsem nenašel.";
     return;
@@ -112,8 +185,13 @@ async function showAddSites() {
     const box = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" })),
       note = el("span", { class: "hint" }, "zkouším…");
     const row = { url: item.url, box, note, trial: item.trial, touched: false };
+    if (choice.has(item.url)) {
+      box.checked = choice.get(item.url) === true;
+      row.touched = true;
+    }
     box.onchange = () => {
       row.touched = true;
+      choice.set(item.url, box.checked);
       recount();
     };
     rows.push(row);
@@ -121,6 +199,7 @@ async function showAddSites() {
       el("li", {}, el("label", {}, box, el("span", {}, el("strong", {}, item.name), " ", muted(FROM[item.from] + (item.trial ? " · zkušební adresa" : ""))), note)),
     );
   }
+  recount();
   for (let i = 0; i < rows.length; i += PROBE_BATCH) {
     status.textContent = "Nalezené adresy: " + rows.length + ". Zkouším, které odpovídají (" + i + " hotovo)…";
     const batch = rows.slice(i, i + PROBE_BATCH);

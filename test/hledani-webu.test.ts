@@ -68,9 +68,11 @@ it("chybějící oprávnění přizná a zbytek nabídne", async () => {
   expect(r.items).toHaveLength(1);
   expect(r.problems).toEqual(["Domény Workerů se nepodařilo načíst. Klíči CF_TOKEN chybí oprávnění Workers Scripts pro čtení."]);
   denied = ["/zones"];
-  expect(await call("/v1/sites/find", {})).toMatchObject({ status: 502, body: { error: expect.stringContaining("oprávnění Zone") } });
+  expect(await call("/v1/sites/find", {})).toMatchObject({ status: 502, body: { error: expect.stringContaining("oprávnění Zone"), missing: ["Vercel"] } });
+  // Kontrola připojení do účtu nesahá, chybějící oprávnění se proto neprojeví.
+  expect(await call("/v1/sites/find", { check: true })).toMatchObject({ status: 200, body: { items: [], problems: [], missing: ["Vercel"] } });
   delete env.CF_TOKEN;
-  expect((await find()).error).toContain("Chybí klíč ke Cloudflare");
+  expect(await find()).toMatchObject({ items: [], problems: [], missing: ["Cloudflare", "Vercel"] });
 });
 it("rozliší chybějící oprávnění k účtu a se známým účtem nabídne zbytek i bez domén", async () => {
   denied = ["/accounts"];

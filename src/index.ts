@@ -128,14 +128,15 @@ async function handleGroups(req: Request, env: Env) {
 }
 
 /** Nabídka webů z Cloudflare a Vercelu a jejich zkouška. Hub při tom nic neukládá. */
-async function handleFind(req: Request, env: Env, probe: boolean) {
+async function handleFind(req: Request, env: Env, probe: boolean, sites?: Sites) {
   if (req.method !== "POST") return json({ error: "Jen POST." }, 405);
   if (!sameOriginWrite(req, env) || !(await author(req, env))) return json({ error: "Jen pro vlastníka." }, 403);
   const parsed = await readJson(req, 4096);
   if ("error" in parsed) return parsed.error;
   const result = probe
     ? await probeSites((parsed.body as { urls?: unknown } | null)?.urls)
-    : await findSites(env, new URL(req.url).hostname);
+    : // Instalace z terminálu ukládá klíče vlastním příkazem, stránka ji odkáže na návod.
+      { ...(await findSites(env, new URL(req.url).hostname, (parsed.body as { check?: unknown } | null)?.check === true)), terminal: typeof sites === "string" };
   return json(result, "error" in result ? (probe ? 400 : 502) : 200);
 }
 
@@ -184,7 +185,7 @@ export async function handleFetch(
   if (url.pathname === "/v1/groups") return handleGroups(req, env);
   if (url.pathname === "/v1/sites") return handleSites(req, env, sites, ctx);
   if (["/v1/sites/find", "/v1/sites/probe"].includes(url.pathname))
-    return handleFind(req, env, url.pathname.endsWith("probe"));
+    return handleFind(req, env, url.pathname.endsWith("probe"), sites);
   if (/^\/v1\/passkey(?:\/|$)/.test(url.pathname) && sites === null) return handlePasskey(req, env);
   if (url.pathname === "/v1/feedback") return submitFeedback(req,env);
   if (url.pathname === "/v1/feedback/inbox") return manageFeedback(req,env);
