@@ -111,6 +111,21 @@ function notes(from, to) {
     "",
   ];
 }
+/** Nabídky vycházejí ze stejného základu. Po sloučení starší by novější skončila konfliktem, zůstává proto jen poslední. */
+function closeOlder(branch, base) {
+  const list = ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,baseRefName,isCrossRepository"];
+  const open = attempt(() => JSON.parse(exec("gh", list)));
+  if (!Array.isArray(open)) return;
+  // Bez otevřené nové nabídky by zavřením starší nezbylo co potvrdit.
+  const newest = open.find((pr) => pr.headRefName === branch && pr.baseRefName === base);
+  if (!newest) return;
+  for (const pr of open) {
+    if (pr.isCrossRepository || pr.baseRefName !== base || pr.headRefName === branch || !/^ops-hub-[0-9a-f]{8}-[0-9a-f]{8}$/.test(pr.headRefName)) continue;
+    const text = `Nahrazuje ji novější nabídka #${newest.number}, která obsahuje i tyto změny. Větev zůstala.`;
+    if (attempt(() => exec("gh", ["pr", "close", String(pr.number), "--comment", text])) === null)
+      console.log(`Starší nabídku #${pr.number} zavři ručně, nová ji obsahuje.`);
+  }
+}
 function propose(branch, base, from, to) {
   const body = [
     ...notes(from, to),
@@ -122,7 +137,10 @@ function propose(branch, base, from, to) {
   ].join("\n");
   const pr = ["pr", "create", "--head", branch, "--base", base, "--title", "Nová verze ops-hubu", "--body", body];
   const url = attempt(() => exec("gh", pr));
-  if (url) return console.log("Nová verze čeká v " + url);
+  if (url) {
+    console.log("Nová verze čeká v " + url);
+    return closeOlder(branch, base);
+  }
   const { GITHUB_SERVER_URL: server = "https://github.com", GITHUB_REPOSITORY: repo } = process.env;
   stop(
     "Větev s novou verzí je připravená, ale GitHub nedovolil založit PR. " +
@@ -132,9 +150,15 @@ function propose(branch, base, from, to) {
 }
 function update() {
   if (existsSync("wrangler.toml")) stop("Tohle je instalace z terminálu, použij npm run aktualizace.");
+  const main = git("symbolic-ref", "--short", "HEAD");
+  if (process.env.GITHUB_ACTIONS) {
+    // „Re-run“ na GitHubu stáhne stav z doby prvního běhu. Nabídka nad ním by po mezitím sloučené verzi skončila konfliktem.
+    if (attempt(() => git("fetch", "-q", "--no-tags", "--depth=1", "origin", `+refs/heads/${main}:refs/ops-hub/hlavni`)) === null)
+      stop("Nejde načíst aktuální stav repozitáře. Zkus to později.");
+    if (git("rev-parse", "refs/ops-hub/hlavni") !== git("rev-parse", "HEAD")) git("checkout", "-q", "-B", main, "refs/ops-hub/hlavni");
+  }
   const mark = attempt(() => git("rev-parse", "--verify", "-q", "HEAD:" + MARK));
   if (!mark) stop("Chybí soubor .ops-hub-export, bez něj nejde poznat, jakou verzi máš.");
-  const main = git("symbolic-ref", "--short", "HEAD");
   if (attempt(() => git("fetch", "-q", "--no-tags", "--no-recurse-submodules", SOURCE, "+HEAD:" + LATEST)) === null)
     stop("Nejde stáhnout novou verzi. Zkus to později.");
   const target = git("rev-parse", LATEST);
@@ -149,7 +173,9 @@ function update() {
     // Větev bez PR zůstane, když GitHub založení PR napoprvé nedovolil. Zavřený PR znovu neotvíráme.
     const list = ["pr", "list", "--head", branch, "--state", "all", "--json", "number", "--jq", "length"];
     if (attempt(() => exec("gh", list)) === "0") return propose(branch, main, base, target);
-    return console.log(`Tahle verze už byla nabídnutá ve větvi ${branch}.`);
+    console.log(`Tahle verze už byla nabídnutá ve větvi ${branch}.`);
+    // Nabídku mohl podle odkazu založit uživatel, starší se pak zavře až tady.
+    return closeOlder(branch, main);
   }
   const tree = withGithub(merge(base, target));
   if (identity(tree) !== identity("HEAD")) stop("Nová verze by změnila jméno hubu nebo databázi. Nic se nezměnilo.");

@@ -55,8 +55,8 @@ const run = () => {
 const branches = () =>
   git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n").filter((b) => b !== "main");
 const show = (path: string) => git(origin, "show", `${branches()[0]}:${path}`);
-const gh = (code: number, found = 1) => {
-  save(dir, "bin/gh", `#!/bin/sh\necho "$@" >> "$GH_LOG"\n[ "$2" = list ] && echo ${found} && exit 0\necho https://github.com/uzivatel/hub/pull/1\nexit ${code}\n`);
+const gh = (code: number, found = 1, open = "[]") => {
+  save(dir, "bin/gh", `#!/bin/sh\necho "$@" >> "$GH_LOG"\ncase "$*" in *"--state open"*) echo '${open}'; exit 0;; esac\n[ "$2" = list ] && echo ${found} && exit 0\necho https://github.com/uzivatel/hub/pull/1\nexit ${code}\n`);
   chmodSync(join(dir, "bin/gh"), 0o755);
 };
 
@@ -170,6 +170,40 @@ it("když GitHub nedovolí založit PR, dá odkaz na jeho založení", () => {
   gh(0, 0);
   expect(run()).toMatchObject({ code: 0, output: expect.stringContaining("/pull/1") });
   expect(branches()).toHaveLength(1);
+});
+
+it("Re-run na GitHubu vyjde z aktuální hlavní větve, ne ze stavu prvního běhu", () => {
+  const old = git(copy, "rev-parse", "HEAD");
+  save(copy, "src/moje.ts", "mezitím sloučené\n");
+  commit();
+  const tip = git(copy, "rev-parse", "HEAD");
+  git(copy, "reset", "-q", "--hard", old);
+  next();
+  const r = spawnSync(process.execPath, [SCRIPT], { cwd: copy, env: { ...env(), GITHUB_ACTIONS: "true" }, encoding: "utf8", timeout: 20000 });
+  expect(r.status).toBe(0);
+  expect(git(origin, "rev-parse", branches()[0] + "^")).toBe(tip);
+  expect(show("src/moje.ts")).toBe("mezitím sloučené");
+});
+
+it("starší nabídku zavře, až je nová otevřená, a cizí nechá být", () => {
+  const pr = (number: number, headRefName: string, baseRefName = "main", isCrossRepository = false) => ({ number, headRefName, baseRefName, isCrossRepository });
+  const old = [
+    pr(3, "ops-hub-11111111-22222222"),
+    pr(4, "ops-hub-uprava"),
+    pr(5, "ops-hub-11111111-33333333", "main", true),
+    pr(6, "ops-hub-11111111-44444444", "jina"),
+  ];
+  const closed = () => readFileSync(join(dir, "gh.log"), "utf8").split("\n").filter((l) => l.startsWith("pr close"));
+  next();
+  // GitHub nedovolil novou nabídku založit, starší proto zůstane.
+  gh(1, 0, JSON.stringify(old));
+  expect(run().code).toBe(1);
+  expect(closed()).toEqual([]);
+  // Uživatel ji založil podle odkazu, další běh už jen uklidí.
+  gh(0, 1, JSON.stringify([...old, pr(7, branches()[0])]));
+  expect(run().code).toBe(0);
+  expect(closed()).toHaveLength(1);
+  expect(closed()[0]).toMatch(/^pr close 3 .*#7/);
 });
 
 it("odmítne verzi s nastavením, s odkazem i se změnou jména databáze", () => {

@@ -1,5 +1,17 @@
 [
   {
+    "verze": "2027.1.1.3",
+    "nazev": "Spolehlivější aktualizace",
+    "novinky": [],
+    "opravy": [
+      "Příprava nové verze už nevychází ze starého stavu repozitáře, když ji na GitHubu spustíš znovu.",
+      "Když vynecháš některé vydání, starší nabídka se zavře a zůstane jen ta nejnovější.",
+      "Aktualizaci z terminálu už nezastaví pomalejší počítač.",
+      "Hub poradí, co dělat, když se nová verze na GitHubu nezaloží nebo ji Cloudflare nenasadí."
+    ],
+    "udelej": []
+  },
+  {
     "verze": "2027.1.1.2",
     "nazev": "Kde rostou náklady",
     "novinky": [

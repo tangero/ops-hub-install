@@ -26,7 +26,7 @@
     "deploy": "node scripts/wrangler.mjs deploy",
     "db:migrate": "node scripts/wrangler.mjs d1 migrations apply DB --remote",
     "wrangler": "node scripts/wrangler.mjs",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000 --hookTimeout=30000",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json",
     "srovnat-roboty": "node scripts/srovnat-roboty.mjs",
     "test:obnova": "node scripts/overit-obnovu.mjs",

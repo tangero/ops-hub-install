@@ -102,7 +102,7 @@ function updateSteps() {
   const base = "https://github.com/" + release.repo;
   return [
     outside(base + "/pulls", "Aktualizovat na GitHubu", "updateLink"),
-    el("p", {}, "Otevři „Nová verze ops-hubu“ a zvol Merge pull request. Cloudflare ji do pár minut nasadí. Weby, klíče i historie zůstanou."),
+    el("p", {}, "Otevři „Nová verze ops-hubu“ a zvol Merge pull request. Cloudflare ji do pár minut nasadí. Weby, klíče i historie zůstanou. Po deseti minutách obnov tuto stránku. Když pořád vidíš starou verzi, otevři v Cloudflare svůj Worker a záložku Deployments, chyba sestavení je tam. Hub zatím běží dál."),
     el(
       "details",
       {},
@@ -112,7 +112,14 @@ function updateSteps() {
         {},
         "Příprava běží jednou denně. Když ji už máš zapnutou, spusť ji hned: otevři ",
         outside(base + "/actions/workflows/aktualizace.yml", "přípravu aktualizací"),
-        " a zvol Run workflow.",
+        " a zvol Run workflow. Re-run u staršího běhu nepoužívej.",
+      ),
+      el(
+        "p",
+        {},
+        "Skončila chybou, že GitHub nedovolil založit pull request? Otevři ",
+        outside(base + "/branches/all?query=ops-hub-", "připravené větve"),
+        " a u nejnovější zvol New pull request.",
       ),
       el("p", {}, "Poprvé je potřeba ji zapnout, pak už běží sama:"),
       setupSteps(),

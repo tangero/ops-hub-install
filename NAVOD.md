@@ -380,7 +380,11 @@ Poprvé je potřeba přípravu aktualizací zapnout, Cloudflare nesmí zapisovat
 
 Od té chvíle se nové verze připravují každý den samy jako pull request s popisem změn.
 
-Novou verzi nainstaluješ sloučením pull requestu. Cloudflare pak spustí migrace databáze a hub nasadí. Seznam webů, klíče ani databáze se nezmění. Dokud pull request nesloučíš, běží dál původní verze.
+Novou verzi nainstaluješ sloučením pull requestu. Cloudflare pak spustí migrace databáze a hub nasadí. Seznam webů, klíče ani databáze se nezmění. Dokud pull request nesloučíš, běží dál původní verze. Když mezitím vyjde další, nová nabídka obsahuje obě a starší se zavře.
+
+- **Nic tam nečeká.** V záložce *Actions* otevři *Nová verze ops-hubu* a zvol *Run workflow*. Nepoužívej *Re-run* u staršího běhu, starší verze hubu by vyšla ze zastaralého stavu repozitáře.
+- **Příprava skončila chybou o založení pull requestu.** Otevři odkaz v chybě, nebo v seznamu větví u nejnovější `ops-hub-…` zvol *New pull request*.
+- **Po sloučení zůstala stará verze.** Po deseti minutách obnov stránku hubu. Když se nezměnila, v Cloudflare otevři svůj Worker, záložku *Deployments*, a podívej se na chybu sestavení. Hub zatím běží dál v původní verzi.
 
 Když sis kód upravil a nová verze mění stejný soubor, workflow skončí chybou a vypíše, o které soubory jde. GitHub ti o chybě pošle e-mail. Soubory `.ops-hub-export` a `wrangler.jsonc` neupravuj, podle prvního se pozná tvoje verze.
 
