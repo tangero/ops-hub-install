@@ -23,17 +23,103 @@ function costValue(value) {
   if (value && Math.abs(value) < 0.005) return value > 0 ? "< 0,01" : "> −0,01";
   return costMoney.format(value);
 }
+const COST_COLUMNS = ["Dosud", "Odhad za měsíc", "Minulý měsíc"];
+/** Růst zvýrazníme od jednoho dolaru a pětiny, menší výkyvy jsou běžné. */
+const costGrows = (entry) => entry.change >= 1 && entry.change >= 0.2 * (entry.projected - entry.change);
+function costChange(entry) {
+  if (entry.change == null || Math.abs(entry.change) < 0.005) return "";
+  const grows = costGrows(entry);
+  return el(
+    "span",
+    { class: grows ? "costChange costRise" : "costChange", title: "Odhad proti minulému měsíci v USD" },
+    (entry.change > 0 ? "+" : "−") + costValue(Math.abs(entry.change)),
+  );
+}
+const COST_PROJECTS = { GitHub: "Podle repozitářů", Vercel: "Podle projektů" };
+function costList(provider, title, parts) {
+  if (!parts?.length) return [];
+  return [
+    el("h3", {}, title),
+    el("ul", { "aria-label": title + " · " + provider }, parts.map((part) => costRow(part, false))),
+  ];
+}
+/** Nejdřív to, co roste. Produkty jen tam, kde projekty nejde srovnat, jinak by se tatáž útrata objevila dvakrát. */
+function costGrowth(providers) {
+  const rising = providers
+    .flatMap((p) => ((p.projects?.some((x) => x.change != null) ? p.projects : p.items) ?? []).filter(costGrows).map((part) => ({ ...part, provider: p.name })))
+    .sort((a, b) => b.change - a.change)
+    .slice(0, 5);
+  if (!rising.length) return "";
+  return el(
+    "div",
+    { class: "costGrowth" },
+    el("strong", {}, "Nejvíc roste"),
+    el("span", { class: "muted" }, " odhad za měsíc proti minulému, USD"),
+    el("ul", {}, rising.map((part) => el("li", {}, part.provider + " · " + part.name + " ", costChange(part)))),
+  );
+}
+/** Odhad, skutečnost a minulý měsíc se nesčítají dohromady. Bez odhadu platí vyšší částka, začátkem měsíce tedy minulá. */
+const UNWATCHED_KINDS = ["odhad za měsíc", "dosud tento měsíc", "minulý měsíc"];
+function unwatchedCost({ amount, projected, previous }) {
+  if (projected != null) return { kind: 0, value: projected };
+  return (previous ?? 0) > (amount ?? 0) ? { kind: 2, value: previous } : { kind: 1, value: amount ?? 0 };
+}
+/** Útrata za něco, co v seznamu webů není, se jinak snadno přehlédne. */
+function costUnwatched(providers) {
+  const paid = providers
+    .flatMap((p) => (p.projects ?? []).filter((part) => part.site === null).map((part) => ({ name: p.name + " · " + part.name, ...unwatchedCost(part) })))
+    .filter((part) => part.value >= 0.005)
+    .sort((a, b) => b.value - a.value);
+  if (!paid.length) return "";
+  const sums = UNWATCHED_KINDS.map((label, kind) => ({ label, value: paid.reduce((s, part) => s + (part.kind === kind ? part.value : 0), 0) })).filter((s) => s.value);
+  const listed = paid.filter((part) => part.value >= 1).slice(0, 10);
+  const rest = paid.length - listed.length;
+  return el(
+    "div",
+    { class: "costGrowth", id: "costUnwatched" },
+    el("strong", {}, "Placené projekty, které v hubu nejsou"),
+    el("span", { class: "muted" }, " " + sums.map((s) => s.label + " " + costValue(s.value) + " USD").join(" · ")),
+    el(
+      "ul",
+      {},
+      listed.map((part) =>
+        el(
+          "li",
+          {},
+          part.name + " ",
+          el("span", { class: "costChange costRise" }, costValue(part.value)),
+          sums.length > 1 ? el("span", { class: "muted" }, " " + UNWATCHED_KINDS[part.kind]) : "",
+        ),
+      ),
+      rest ? el("li", { class: "muted" }, (listed.length ? "a další " : "drobné projekty: ") + rest) : "",
+    ),
+    el("p", { class: "muted" }, "Ověř, zda je ještě potřebuješ. Nepoužívaný repozitář archivuj nebo v něm vypni Actions, používaný web přidej do hubu. Web přidaný jen doménou hub podle jména projektu poznat nemusí, pak nemusíš dělat nic."),
+  );
+}
 function costRow(entry, summary) {
-  const values = [entry.amount, entry.projected];
+  const values = [entry.amount, entry.projected, (summary ? entry.previous?.amount : entry.previous) ?? null];
   const cells = values.map((value, i) =>
     el(
       "span",
       { class: "costNumber" },
-      el("span", { class: "costLabel" }, i ? "Odhad za měsíc" : "Dosud"),
+      el("span", { class: "costLabel" }, COST_COLUMNS[i]),
       costValue(value),
+      i === 1 ? costChange(entry) : "",
     ),
   );
-  if (!summary) return el("li", { class: "costGrid" }, el("span", {}, entry.name), cells);
+  if (!summary)
+    return el(
+      "li",
+      { class: "costGrid" },
+      el(
+        "span",
+        {},
+        entry.name,
+        entry.site === null ? el("span", { class: "costTag costUnwatched" }, "Není v hubu") : "",
+        entry.site && entry.site !== entry.name ? el("span", { class: "muted" }, " · " + entry.site) : "",
+      ),
+      cells,
+    );
   const known = entry.amount != null;
   const stamp = known ? "K " + costDate(entry.asOf || entry.measuredAt) : costStates[entry.state];
   const warning = ["stale", "partial", "error", "setup"].includes(entry.state);
@@ -87,15 +173,6 @@ function costRow(entry, summary) {
           (entry.projected == null && !warning ? " · na odhad potřebujeme aspoň jeden den dat." : ""),
       ),
     );
-    if (entry.items?.length) {
-      body.append(
-        el(
-          "ul",
-          { "aria-label": "Položky účtu " + entry.name },
-          entry.items.map((item) => costRow(item, false)),
-        ),
-      );
-    }
   } else if (entry.state === "waiting") {
     body.append(
       el(
@@ -114,6 +191,12 @@ function costRow(entry, summary) {
       ),
     );
   }
+  body.append(
+    ...costList(entry.name, COST_PROJECTS[entry.name], entry.projects),
+    ...costList(entry.name, "Podle produktů", entry.items),
+  );
+  if (known && !entry.model && entry.name === "Cloudflare")
+    body.append(el("p", { class: "muted" }, "Cloudflare ve výpisu neuvádí, který Worker útratu způsobil."));
   return el("details", { "data-provider": entry.name }, el("summary", { class: "costGrid" }, title, cells), body);
 }
 
@@ -227,8 +310,7 @@ function renderCosts(providers) {
     "div",
     { class: "costGrid costHead", "aria-hidden": "true" },
     el("span", {}, "Účet"),
-    el("span", {}, "Dosud"),
-    el("span", {}, "Odhad za měsíc"),
+    ...COST_COLUMNS.map((name) => el("span", {}, name)),
   );
   const rows = providers.map((p) => {
     const row = costRow(p, true);
@@ -241,7 +323,7 @@ function renderCosts(providers) {
     ? "Náklady za " +
       new Date(period + "-01").toLocaleDateString("cs-CZ", { month: "long", year: "numeric", timeZone: "UTC" })
     : "Náklady na služby";
-  box.replaceChildren(header, ...rows);
+  box.replaceChildren(costUnwatched(providers), costGrowth(providers), header, ...rows);
   box.hidden = false;
   strip.replaceChildren(buttons);
   strip.hidden = !strip.childElementCount;
@@ -301,7 +383,9 @@ function failCostsRefresh(expectStrip = !$("#costStrip").hidden) {
               ...p,
               state: "stale",
               projected: null,
-              items: p.items?.map((item) => ({ ...item, projected: null })),
+              change: undefined,
+              items: p.items?.map((item) => ({ ...item, projected: null, change: undefined })),
+              projects: p.projects?.map((item) => ({ ...item, projected: null, change: undefined })),
             },
       ),
     );

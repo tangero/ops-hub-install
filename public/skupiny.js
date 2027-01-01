@@ -24,7 +24,7 @@ function showGroups(message = "") {
   showPanel(
     "Skupiny webů",
     el("p", { class: "saved", role: "status" }, message),
-    paragraph("Skupina je v přehledu jeden řádek s nejhorším stavem uvnitř. Upozornění chodí dál za každý web zvlášť."),
+    paragraph("Weby jedné skupiny jsou v přehledu pod sebou a mají stejnou barvu. Upozornění chodí dál za každý web zvlášť."),
     create,
     ...siteGroups.flatMap((g) => {
       const rename = button("Přejmenovat", () => showRename(g));

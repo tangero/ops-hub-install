@@ -1,7 +1,7 @@
 import type { Env } from "./types";
 import { credential } from "./health";
 import { readJson } from "./http";
-import { amount, costName, dayMs, month, round, total, validity, type Charges, type Cost } from "./costs";
+import { amount, costName, dayMs, month, NO_REPO, projectParts, round, total, validity, type Charges, type Cost, type CostPart } from "./costs";
 
 export function githubScope(raw?: string) {
   const match = /^(user|org)\/([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)$/.exec(raw ?? "");
@@ -168,7 +168,56 @@ export function githubCosts(value: unknown, scope: string, now: Date, env?: Env)
   return prices(monthly(value, scope, now, env), now);
 }
 
-/** Dotaz na den vrací stejné SKU jako měsíc. Podrobnější výpis by navíc stahoval názvy repozitářů. */
+/** Podrobný výpis má u každého řádku repozitář. Měsíční součet ani rozpočet na něm nestojí, při chybě jen chybí rozpis. */
+async function githubProjects(env: Env, now: Date, scope: string, cost: Cost, pace: "week" | "month" | null): Promise<CostPart[] | undefined> {
+  const { type, login } = githubScope(scope);
+  const m = month(now);
+  try {
+    const url = new URL(`https://api.github.com/${type === "user" ? "users" : "organizations"}/${login}/settings/billing/usage`);
+    url.searchParams.set("year", m.period.slice(0, 4));
+    url.searchParams.set("month", String(Number(m.period.slice(5))));
+    const r = await fetch(url.toString(), { headers: headers(env), redirect: "manual", signal: AbortSignal.timeout(15000) });
+    if (r.status !== 200 || r.headers.has("content-range") || r.headers.get("link")?.includes('rel="next"')) {
+      await r.body?.cancel();
+      return;
+    }
+    const parsed = await readJson(r, 4_000_000);
+    validity("body" in parsed);
+    const rows = (parsed.body as { usageItems?: Record<string, unknown>[] } | null)?.usageItems;
+    validity(Array.isArray(rows));
+    // Stejné tempo jako u součtu účtu, jinak by si odhady odporovaly: poslední týden, při jeho výpadku průměr měsíce.
+    const week = pace === "week",
+      days = week ? Math.min(7, m.closed) : (now.getTime() - m.start) / dayMs,
+      recent = week ? new Date(Date.parse(m.today) - days * dayMs).toISOString().slice(0, 10) : "",
+      remaining = (m.end - now.getTime()) / dayMs;
+    const parts = new Map<string, CostPart>();
+    for (const row of rows) {
+      const { date, netAmount: net, repositoryName: repo, unitType, sku } = row;
+      validity(typeof date === "string" && date.startsWith(m.period) && typeof net === "number" && amount(Math.abs(net)));
+      const name = typeof repo === "string" && repo.trim() ? costName(repo, env) : NO_REPO;
+      const part = parts.get(name) ?? { name, amount: 0, projected: !pace || !m.closed ? null : 0 };
+      part.amount += net;
+      if (part.projected !== null) {
+        const day = date.slice(0, 10);
+        part.projected += net;
+        if (day >= recent && (!week || day < m.today) && !license(String(unitType), String(sku))) part.projected += (net / days) * remaining;
+      }
+      parts.set(name, part);
+    }
+    return projectParts([...parts.values()], cost);
+  } catch {
+    return;
+  }
+}
+
+const headers = (env: Env) => ({
+  authorization: "Bearer " + env.GITHUB_BILLING_TOKEN!.trim(),
+  "user-agent": "ops-hub",
+  accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2026-03-10",
+});
+
+/** Dotaz na den vrací stejné SKU jako měsíc. */
 function githubReader(env: Env, now: Date, scope: string, historical = false) {
   const { type, login } = githubScope(scope);
   const endpoint = new URL(
@@ -180,12 +229,7 @@ function githubReader(env: Env, now: Date, scope: string, historical = false) {
     const url = new URL(endpoint);
     if (day != null) url.searchParams.set("day", String(day));
     const r = await fetch(url.toString(), {
-      headers: {
-        authorization: "Bearer " + env.GITHUB_BILLING_TOKEN!.trim(),
-        "user-agent": "ops-hub",
-        accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
-      },
+      headers: headers(env),
       redirect: "manual",
       signal,
     });
@@ -212,7 +256,7 @@ export async function closedGithubCost(env: Env, now: Date, scope: string): Prom
   const parts = Array.from(data.items, ([name, item]) => ({ name, amount: item.net, projected: null }));
   const { period, through } = month(end);
   const sum = total(parts, through);
-  return {
+  const cost: Cost = {
     period,
     through,
     ...sum,
@@ -220,13 +264,22 @@ export async function closedGithubCost(env: Env, now: Date, scope: string): Prom
     detail: { ...sum.detail, charges: data.charges },
     basis: "GitHub za uzavřený měsíc v UTC po odečtení slev.",
   };
+  cost.detail!.projects = await githubProjects(env, end, scope, cost, null);
+  return cost;
 }
 
 export async function github(env: Env, now: Date, scope: string) {
+  const { pace, ...result } = await githubPrices(env, now, scope);
+  // Ověřená nula nemá co dělit, minulý měsíc se k ní ale srovnat dá.
+  if (result.cost?.detail) result.cost.detail.projects = result.cost.amount > 0 ? await githubProjects(env, now, scope, result.cost, pace) : [];
+  return result;
+}
+
+async function githubPrices(env: Env, now: Date, scope: string) {
   const read = githubReader(env, now, scope);
   const current = await read(AbortSignal.timeout(15000));
   const { closed } = month(now);
-  if (!closed || !current.items.size) return prices(current, now);
+  if (!closed || !current.items.size) return { ...prices(current, now), pace: "month" as const };
   const days = Math.min(7, closed);
   const variable = new Map<string, number>();
   // Společný časový limit pro všechny dny. Chyba ukončí čtení, měsíční částka zůstává platná.
@@ -243,7 +296,7 @@ export async function github(env: Env, now: Date, scope: string) {
       }
     }
   } catch {
-    return prices(current, now);
+    return { ...prices(current, now), pace: "month" as const };
   }
-  return prices(current, now, { days, variable });
+  return { ...prices(current, now, { days, variable }), pace: "week" as const };
 }

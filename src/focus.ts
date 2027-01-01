@@ -1,5 +1,5 @@
 import { RemoteHttpError } from "./accounts";
-import { amount, costName, dayMs, month, total, validity, type Cost } from "./costs";
+import { amount, costName, dayMs, month, projectParts, SHARED, total, validity, type Cost, type CostPart } from "./costs";
 import { readJson } from "./http";
 import { timestamp } from "./time";
 import type { Env } from "./types";
@@ -145,6 +145,8 @@ export async function focusCost(
   }
 
   const products = new Map<string, Product>();
+  // Totéž zvlášť pro každý projekt Vercelu. Cloudflare projekt ani Worker ve výpisu neuvádí.
+  const perProject = new Map<string, Map<string, Product>>();
   const buckets = new Map(dates.map((date, index) => [date, index]));
   function bucket(value: unknown) {
     if (typeof value !== "string") return;
@@ -189,17 +191,27 @@ export async function focusCost(
     );
     validity(row.ChargeClass == null || row.ChargeClass === "Correction");
     const usd = dollars(row.BilledCost);
-    const item = products.get(name) ?? { sum: 0, variable: 0, subscription: 0, days: new Set<number>() };
-    item.sum += usd;
-    if (row.ChargeClass !== "Correction") {
-      if (category === "Usage") item.variable += usd;
-      if (vercel && category === "Purchase") {
-        item.subscription += usd;
-        item.days.add(day);
+    const count = (into: Map<string, Product>) => {
+      const item = into.get(name) ?? { sum: 0, variable: 0, subscription: 0, days: new Set<number>() };
+      item.sum += usd;
+      if (row.ChargeClass !== "Correction") {
+        if (category === "Usage") item.variable += usd;
+        if (vercel && category === "Purchase") {
+          item.subscription += usd;
+          item.days.add(day);
+        }
       }
-    }
-    products.set(name, item);
+      into.set(name, item);
+    };
+    count(products);
     validity(products.size <= 250);
+    if (vercel && usd) {
+      const tag = (row.Tags as { ProjectName?: unknown } | null | undefined)?.ProjectName;
+      const project = typeof tag === "string" && tag.trim() ? tag : SHARED;
+      const own = perProject.get(project) ?? new Map<string, Product>();
+      count(own);
+      perProject.set(project, own);
+    }
   }
   if (vercel) {
     await lines(response, add);
@@ -235,16 +247,19 @@ export async function focusCost(
   const covered = idle ? m.closed : last;
   const forecast = !previous && !omitted && !fresh && (vercel || m.closed - last <= 1);
   // Služby se stejným náhradním názvem spojíme až po rozpoznání jejich vlastního paušálu.
-  const items = new Map<string, { name: string; amount: number; projected: number | null }>();
-  for (const [raw, p] of products) {
+  const items = new Map<string, CostPart>();
+  const projects = new Map<string, CostPart>();
+  const addPart = (into: Map<string, CostPart>, raw: string, p: Product) => {
     const name = costName(raw, env);
     const recurring = p.days.size === covered && covered >= 2 ? p.subscription : 0;
     const extra = (Math.max(0, p.variable + recurring) * (m.days - covered)) / covered;
-    const item = items.get(name) ?? { name, amount: 0, projected: forecast ? 0 : null };
+    const item = into.get(name) ?? { name, amount: 0, projected: forecast ? 0 : null };
     item.amount += p.sum;
     if (item.projected != null) item.projected += p.sum + extra;
-    items.set(name, item);
-  }
+    into.set(name, item);
+  };
+  for (const [raw, p] of products) addPart(items, raw, p);
+  for (const [raw, own] of perProject) for (const p of own.values()) addPart(projects, raw, p);
   const sum = total([...items.values()], dates[last - 1].slice(0, 10));
   const basis = vercel
     ? "Vercel po kreditech za uzavřené dny v Los Angeles."
@@ -263,7 +278,7 @@ export async function focusCost(
     period: m.period,
     through: m.through,
     ...sum,
-    detail: { ...sum.detail, omitted: omitted || undefined },
+    detail: { ...sum.detail, projects: vercel ? projectParts([...projects.values()], sum) : undefined, omitted: omitted || undefined },
     basis: basis + " " + note + (idle ? " Po poslední položce Vercel další spotřebu nevykázal." : ""),
   };
 }

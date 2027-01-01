@@ -1842,14 +1842,51 @@ button.primary {
 }
 .costGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(132px, 20%));
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(116px, 17%));
   align-items: baseline;
-  padding: 9px 20px;
+  padding: 6px 20px;
   gap: 12px;
   text-align: right;
 }
 .costGrid > :first-child {
   text-align: left;
+  overflow-wrap: anywhere;
+}
+.costChange {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.costRise {
+  color: var(--warn);
+  font-weight: 650;
+}
+.costDetail h3 {
+  margin: 14px 20px 4px 40px;
+  font-size: 14px;
+}
+.costGrowth {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.costGrowth ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.costGrowth p {
+  margin: 4px 0 0;
+}
+.costUnwatched {
+  margin-left: 8px;
+  background: #fff3dc;
+  color: var(--warn);
+}
+.costGrowth li {
   overflow-wrap: anywhere;
 }
 .costHead {
@@ -1959,9 +1996,9 @@ details[open] .costName::before {
     display: none;
   }
   .costGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 12px;
-    padding: 12px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px 12px;
+    padding: 8px 12px;
     text-align: left;
     overflow-wrap: anywhere;
   }
@@ -1980,6 +2017,13 @@ details[open] .costName::before {
     clip-path: none;
     width: auto;
     height: auto;
+  }
+  .costDetail h3 {
+    margin: 12px 12px 4px;
+  }
+  .costChange {
+    display: block;
+    margin-left: 0;
   }
   .costDetail p {
     margin: 10px 12px;
@@ -2233,88 +2277,66 @@ details[open] .costName::before {
   overflow-wrap: anywhere;
 }
 
-/* Skupina webů v tabulce: jeden řádek, jednotlivé weby odsazené pod ním. */
-.groupToggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 100%;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
+/* Skupina webů v tabulce: společný pruh a podbarvené jméno, žádný řádek navíc. */
+#matrix .tone0 {
+  --group: #3b73d9;
+  --groupTint: #edf3fe;
 }
-.groupToggle::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin: 0 3px 0 1px;
-  border: solid var(--muted);
-  border-width: 0 2px 2px 0;
-  transform: rotate(-45deg);
+#matrix .tone1 {
+  --group: #8a4fc7;
+  --groupTint: #f5eefc;
 }
-.groupToggle[aria-expanded="true"]::before {
-  transform: translateY(-2px) rotate(45deg);
+#matrix .tone2 {
+  --group: #0f8a8a;
+  --groupTint: #e8f6f6;
 }
-.groupName {
-  min-width: 0;
-  font-weight: 650;
-  overflow-wrap: anywhere;
+#matrix .tone3 {
+  --group: #c2528b;
+  --groupTint: #fceef5;
 }
-.groupToggle:hover {
-  background: none;
+#matrix .tone4 {
+  --group: #6b7a1e;
+  --groupTint: #f4f6e4;
 }
-.groupToggle:hover .groupName {
-  color: var(--primary);
-  text-decoration: underline;
-}
-.groupCount {
-  flex: none;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 400;
-}
-#matrix > tbody > tr[hidden]:not(.explain) {
-  display: none;
+#matrix .tone5 {
+  --group: #7a5c46;
+  --groupTint: #f5f0ec;
 }
 #matrix > tbody > tr.member:not(.explain) > td:first-child {
-  padding-left: 30px;
+  box-shadow: inset 4px 0 var(--group);
+}
+#matrix > tbody > tr.member.row-ok:not(.explain) > td:first-child {
+  background: var(--groupTint);
 }
 @media (min-width: 1150px) {
-  .groupToggle {
-    max-width: none;
-  }
-  .groupName {
-    flex: none;
-    max-width: clamp(120px, 11vw, 170px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  #matrix > tbody > tr:not(.explain) > td {
+    padding-block: 3px;
   }
 }
 @media (max-width: 1149px) {
+  #matrix > tbody > tr:not(.explain) {
+    padding-block: 6px;
+  }
   #matrix > tbody > tr.member:not(.explain) {
-    padding-left: 30px;
+    box-shadow: inset 4px 0 var(--group);
   }
-  #matrix > tbody > tr.member:not(.explain) > td:first-child {
-    padding-left: 0;
+  #matrix > tbody > tr.member.row-ok:not(.explain) {
+    background: linear-gradient(90deg, var(--groupTint), #fff 60%);
   }
-  /* Jméno webu s problémem potřebuje celou šířku, stav je proto pod jménem skupiny. */
-  #matrix > tbody > tr.group:not(.explain) > td.named {
-    flex: 1 0 100%;
-    max-width: 100%;
-    padding-left: 19px;
-    justify-content: flex-start;
+  #matrix > tbody > tr.member:not(.explain) > td:first-child,
+  #matrix > tbody > tr.member.row-ok:not(.explain) > td:first-child {
+    background: none;
+    box-shadow: none;
   }
-  #matrix td.named .line {
-    justify-content: flex-start;
-    text-align: left;
-  }
+}
+#accounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 8px 8px 0;
+}
+#accounts a {
+  color: inherit;
 }
 .groupHead {
   display: flex;

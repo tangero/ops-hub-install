@@ -98,7 +98,7 @@ async function closePrevious(env: Env, now: Date, service: Service, scope: strin
   try {
     const stored = await env.DB.prepare(
       `SELECT json_extract(c.detail,'$.asOf') AS day,coalesce(c.measured_at,a.measured_at) AS measured_at,
-              c.projected,c.amount,a.amount AS actions_amount,s.first_attempt_at,s.empty_billing_period
+              c.projected,c.amount,json_extract(c.detail,'$.projects') IS NULL AS unsplit,a.amount AS actions_amount,s.first_attempt_at,s.empty_billing_period
        FROM sources s LEFT JOIN costs c ON c.project_id=s.project_id AND c.period=? AND c.service=? AND c.currency='USD'
        LEFT JOIN costs a ON s.source='hub-github-billing' AND a.project_id=s.project_id AND a.period=?
          AND a.service='GitHub Actions' AND a.currency='USD'
@@ -110,6 +110,7 @@ async function closePrevious(env: Env, now: Date, service: Service, scope: strin
         measured_at: string | null;
         projected: number | null;
         amount: number | null;
+        unsplit: number;
         actions_amount: number | null;
         first_attempt_at: string | null;
         empty_billing_period: string | null;
@@ -119,7 +120,8 @@ async function closePrevious(env: Env, now: Date, service: Service, scope: strin
       // První spotřeba mohla přijít až poslední den. Nově připojenému účtu do minulosti nesaháme.
       if (!stored.first_attempt_at || month(new Date(stored.first_attempt_at), pacific).start >= m.end) return "";
       if (pacific && stored.empty_billing_period === m.period) return "";
-    } else {
+    } else if (!(stored.unsplit && stored.amount && service !== "cloudflare-billing")) {
+      // Uzávěrku z doby před rozpisem podle projektů načteme ještě jednou, jinak by nebylo s čím srovnat růst.
       const read = month(new Date(stored.measured_at), pacific);
       // GitHub uvádí i rozpracovaný den, proto samotné datum posledního dne nestačí.
       if (stored.day === m.through && read.start >= m.end) return "";

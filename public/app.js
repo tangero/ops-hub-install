@@ -129,8 +129,7 @@ async function explain(reveal = false) {
   const now = openExplanation,
     buttons = document.querySelectorAll(`button.why[data-key="${CSS.escape(keyOf(now.id, now.area))}"]`),
     btn = buttons[0];
-  // Web mohl mezitím přejít do sbalené skupiny, vysvětlení by pak viselo pod cizím řádkem.
-  if (!btn || btn.closest("tr").hidden) return void (openExplanation = null);
+  if (!btn) return void (openExplanation = null);
   buttons.forEach((b) => b.setAttribute("aria-expanded", "true"));
   const row = btn.closest("tr"),
     box = el("div", { class: "in", role: "status" }, "načítám…");
@@ -212,82 +211,18 @@ function areaCell(p, area) {
     waiting ? el("div", {}, whyLink(p, area, title)) : "",
   );
 }
-/** Skupina webů: jeden řádek s nejhorším stavem uvnitř. Rozbalené skupiny přežijí obnovu dat. */
-const openGroups = new Set();
-const CONDITION = ["fail", "warn", "unknown", "silent", "review", "unresolved", "ok"];
-const worst = (states) => CONDITION.find((s) => states.includes(s));
-const siteCondition = (p) => (!p.reporting ? "silent" : p.state === "ok" ? pending(p) || "ok" : p.state);
-function areaCondition(p, area) {
-  const state = p.cells[area]?.state;
-  return (area === SECURITY && (!state || state === "ok") && pending(p)) || state;
-}
-function toggleGroup(id, open) {
-  open ? openGroups.add(id) : openGroups.delete(id);
-  for (const r of document.querySelectorAll(`#matrix tr[data-member="${CSS.escape(id)}"]`))
-    /** @type {HTMLElement} */ (r).hidden = !open;
-  $(`#matrix button[data-group="${CSS.escape(id)}"]`)?.setAttribute("aria-expanded", String(open));
-  // Vysvětlení nesmí zůstat viset pod řádkem, který už není vidět.
-  if (!open && shown.some((p) => p.id === openExplanation?.id && p.group === id)) {
-    openExplanation = null;
-    explain();
+/** Skupinu v tabulce nese jen barva: její weby stojí pod sebou a mají stejný pruh, žádný řádek navíc. */
+const TONES = 6;
+function groupTones(order) {
+  const tones = new Map();
+  let before = -1;
+  for (const id of order) {
+    // Barva se drží skupiny i po změně pořadí, jen dvě sousední nesmí splynout.
+    let tone = siteGroups.findIndex((g) => g.id === id) % TONES;
+    if (tone === before) tone = (tone + 1) % TONES;
+    tones.set(id, (before = tone));
   }
-}
-function groupHeadCell(g, sites) {
-  const b = el(
-    "button",
-    { type: "button", class: "groupToggle", "data-group": g.id, "aria-expanded": String(openGroups.has(g.id)), title: g.name },
-    el("span", { class: "groupName" }, g.name),
-    " ",
-    el("span", { class: "groupCount" }, siteNumber(sites.length)),
-  );
-  b.addEventListener("click", () => toggleGroup(g.id, !openGroups.has(g.id)));
-  return el("td", {}, b);
-}
-function groupStateCell(sites) {
-  const state = worst(sites.map(siteCondition));
-  const names = state === "ok" ? [] : sites.filter((p) => siteCondition(p) === state).map((p) => p.name);
-  return el(
-    "td",
-    { class: names.length ? "state named" : "state" },
-    el(
-      "div",
-      { class: "line" },
-      state === "silent" ? el("span", {}, dot("unknown"), "nic neposílá") : el("span", {}, dot(state), STATE[state]),
-      names.length
-        ? el("span", { class: "reason", title: names.join(", ") }, names[0] + (names.length > 1 ? " a další\u00a0" + (names.length - 1) : ""))
-        : "",
-      alertCount(sites.reduce((sum, p) => sum + p.open_alerts, 0)),
-    ),
-  );
-}
-function groupAreaCell(sites, area) {
-  const state = worst(sites.map((p) => areaCondition(p, area)));
-  if (!state) return el("td", {}, el("span", { class: "muted" }, "-"));
-  const mark = dot(state);
-  if (state !== "ok") return el("td", {}, el("span", {}, mark, STATE[state]));
-  mark.setAttribute("role", "img");
-  mark.setAttribute("aria-label", STATE.ok);
-  return el("td", { class: "idle" }, mark);
-}
-/** Součet by u webů jedné domény počítal stejné lidi víckrát, proto jen odkáže na jednotlivé weby. */
-function groupMetricCell(measured) {
-  return measured
-    ? el("td", { class: "muted idle", title: "Za skupinu se nesčítá. Rozbal ji a uvidíš hodnoty jednotlivých webů." }, "u webů")
-    : notMeasured();
-}
-function groupMoreCell(sites, areas) {
-  const states = areas
-    .map((area) => ({ area, state: worst(sites.map((p) => areaCondition(p, area))) }))
-    .filter((x) => x.state);
-  if (!states.length) return el("td", {}, el("span", { class: "muted" }, "-"));
-  const bad = states.filter((x) => x.state !== "ok").sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state));
-  if (!bad.length) return el("td", { class: "moreAreas idle" }, el("span", { class: "muted" }, states.length + " v pořádku"));
-  return el(
-    "td",
-    { class: "moreAreas", title: bad.map((x) => areaName(x.area) + " · " + STATE[x.state]).join(", ") },
-    el("span", {}, dot(bad[0].state), areaName(bad[0].area) + " · " + STATE[bad[0].state]),
-    bad.length > 1 ? el("span", { class: "muted" }, " a další\u00a0" + (bad.length - 1)) : "",
-  );
+  return tones;
 }
 const areaName = (area) => (area === "web" ? "Dostupnost" : area.charAt(0).toLocaleUpperCase("cs") + area.slice(1));
 
@@ -723,13 +658,17 @@ async function load() {
     // Problémy nahoru, jinak zůstává pořadí podle důležitosti webu.
     const urgency = (p) => (p.reporting ? ["fail", "warn"].indexOf(p.state) + 1 || 3 : 3);
     shown = [...o.projects].sort((a, b) => urgency(a) - urgency(b));
+    // Účty nejsou weby. Dokud jsou v pořádku, stačí jim jeden společný řádek pod tabulkou.
+    const quiet = (p) => p.scope === "account" && p.reporting && p.state === "ok" && !p.open_alerts && !pending(p);
+    const accounts = shown.filter(quiet),
+      listed = shown.filter((p) => !quiet(p));
     const thead = $("#matrix thead"),
       tbody = $("#matrix tbody");
     thead.replaceChildren(
       el(
         "tr",
         {},
-        el("th", {}, o.projects.some((p) => p.scope === "account") ? "Web nebo účet" : "Web"),
+        el("th", {}, listed.some((p) => p.scope === "account") ? "Web nebo účet" : "Web"),
         el("th", {}, "Stav"),
         uptime ? el("th", {}, "Dostupnost") : [],
         el("th", { title: "Návštěvy za posledních 7 dní a změna proti předchozím 7 dnům" }, "Návštěvy"),
@@ -742,12 +681,11 @@ async function load() {
     );
     const expanded = new Set([...tbody.querySelectorAll(".moreAreas details[open]")].map((d) => d.dataset.project));
     siteGroups = o.groups;
-    const siteRow = (p, member = false) =>
+    const siteRow = (p, tone) =>
       el(
         "tr",
         {
-          class: (p.reporting ? "row-" + p.state : "row-unknown") + (member ? " member" : ""),
-          ...(member ? { "data-member": p.group, ...(openGroups.has(p.group) ? {} : { hidden: "" }) } : {}),
+          class: (p.reporting ? "row-" + p.state : "row-unknown") + (tone == null ? "" : " member tone" + tone),
         },
         el("td", {}, detailLink(p)),
         stateCell(p),
@@ -759,37 +697,28 @@ async function load() {
         ...(grouped ? [moreAreasCell(p, others, expanded.has(p.id))] : []),
         el("td", {}, p.admin_url ? safeLink(p.admin_url, "otevřít") : el("span", { class: "muted" }, "-")),
       );
-    const groupRow = (g, sites) => {
-      const state = worst(sites.map(siteCondition));
-      return el(
-        "tr",
-        { class: "group row-" + (state === "silent" ? "unknown" : state) },
-        groupHeadCell(g, sites),
-        groupStateCell(sites),
-        uptime ? groupAreaCell(sites, "web") : [],
-        groupMetricCell(sites.some((p) => p.traffic)),
-        groupMetricCell(sites.some((p) => p.cells[AI])),
-        groupMetricCell(sites.some((p) => p.bots || p.cells[BOTS])),
-        ...columns.map((a) => groupAreaCell(sites, a)),
-        ...(grouped ? [groupMoreCell(sites, others)] : []),
-        el("td", {}, el("span", { class: "muted" }, "-")),
-      );
-    };
     // Skupina stojí tam, kde by byl její nejnaléhavější web.
-    const byGroup = new Map(siteGroups.map((g) => [g.id, shown.filter((p) => p.group === g.id)]));
-    const focused = document.activeElement?.closest("#matrix [data-group]")?.getAttribute("data-group");
-    tbody.replaceChildren(
-      ...shown.flatMap((p) => {
-        const sites = byGroup.get(p.group);
-        if (!sites) return [siteRow(p)];
-        if (sites[0] !== p) return [];
-        return [groupRow(siteGroups.find((g) => g.id === p.group), sites), ...sites.map((s) => siteRow(s, true))];
-      }),
-    );
-    if (focused) $(`#matrix [data-group="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    const byGroup = new Map(siteGroups.map((g) => [g.id, listed.filter((p) => p.group === g.id)]));
+    const order = listed.flatMap((p) => byGroup.get(p.group) ?? [p]).filter((p, i, all) => all.indexOf(p) === i);
+    const tones = groupTones([...new Set(order.map((p) => p.group).filter((id) => byGroup.has(id)))]);
+    tbody.replaceChildren(...order.map((p) => siteRow(p, tones.get(p.group))));
     $("#groupLegend").hidden = !siteGroups.length;
     labelColumns($("#matrix"));
-    $("#matrix").hidden = !o.projects.length;
+    $("#matrix").hidden = !listed.length;
+    $("#accounts").hidden = !accounts.length;
+    $("#accounts").replaceChildren(
+      el("span", { title: "Hub tu hlídá, že se náklady a spotřeba načítají a nejsou staré. Při potížích se účet ukáže mezi weby." }, "Účty:"),
+      ...accounts.map((p) =>
+        el(
+          "span",
+          {},
+          dot("ok"),
+          detailLink(p),
+          // Cloudflare může mít zvlášť účet pro provoz a pro vyúčtování.
+          accounts.some((x) => x !== p && x.name === p.name) ? (p.id.includes("-billing:") ? " náklady" : " provoz") : "",
+        ),
+      ),
+    );
     if (!o.projects.length) $("#meta").textContent = siteList && !siteList.file ? "Zatím nehlídám žádný web." : "Zatím žádná data. Weby se načtou do 15 minut od nasazení.";
     explain();
     $("#jobs").replaceChildren(
@@ -822,10 +751,12 @@ async function load() {
   }
 }
 
+const groupOf = (p) => siteGroups.find((g) => g.id === p?.group)?.name;
 function detailLink(p) {
   const level = p.scope === "account" ? "účet" : p.tier === "weby" ? "" : "úroveň " + p.level;
-  // Dlouhé jméno se v tabulce zkrátí, celé zůstává v popisku.
-  const a = el("a", { href: "#" + p.id, title: p.name + (level ? " · " + level : "") }, p.name);
+  const group = groupOf(p);
+  // Dlouhé jméno se v tabulce zkrátí, celé zůstává v popisku. Barvu skupiny tu doplňuje její jméno.
+  const a = el("a", { href: "#" + p.id, title: [p.name, level, group && "skupina " + group].filter(Boolean).join(" · ") }, p.name);
   // Druhý klik na stejný web adresu nezmění, takže hashchange nepřijde.
   a.addEventListener("click", (e) => {
     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && location.hash === "#" + p.id) showDetail(p.id, true);
@@ -845,10 +776,8 @@ async function showDetail(id, reveal) {
     () => {
       history.replaceState(null, "", location.pathname + location.search);
       box.hidden = true;
-      const group = shown.find((p) => p.id === id)?.group;
-      if (group && !openGroups.has(group)) toggleGroup(group, true);
       const target =
-        Array.from(document.querySelectorAll("#matrix a")).find((a) => a.getAttribute("href") === "#" + id) ||
+        Array.from(document.querySelectorAll("#matrix a, #accounts a")).find((a) => a.getAttribute("href") === "#" + id) ||
         $("#matrix-wrap");
       target.scrollIntoView({ block: "center" });
       target.focus({ preventScroll: true });
@@ -866,9 +795,11 @@ async function showDetail(id, reveal) {
     return;
   }
   if (location.hash.slice(1) !== id) return; // mezitím se klikl jiný web
+  const group = groupOf(shown.find((p) => p.id === id));
   box.replaceChildren(
     back,
     el("h2", {}, d.project.name, " ", d.project.admin_url ? safeLink(d.project.admin_url, "→ admin webu") : ""),
+    group ? el("p", { class: "muted" }, "Skupina " + group) : "",
     securityAction(d),
     el(
       "table",

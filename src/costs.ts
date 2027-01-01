@@ -12,7 +12,7 @@ export type Cost = {
   projected: number | null;
   minutes?: number;
   through: string;
-  detail?: { asOf: string; items: CostPart[]; charges?: Charges; omitted?: number };
+  detail?: { asOf: string; items: CostPart[]; projects?: CostPart[]; charges?: Charges; omitted?: number };
 };
 
 export const dayMs = 86_400_000;
@@ -43,6 +43,42 @@ export function month(now: Date, pacific = false) {
     closed: Number(today.slice(-2)) - 1,
     through: new Date(end - 1).toISOString().slice(0, 10),
   };
+}
+
+const MAX_PROJECTS = 60;
+const SMALL = "Drobné částky";
+const UNASSIGNED = "Nepřiřazeno";
+export const NO_REPO = "Bez repozitáře";
+/** Položky bez projektu jsou hlavně paušál týmu. */
+export const SHARED = "Společné pro tým";
+/** Sběrná položka. Co je v ní, o tom při srovnání měsíců nevíme, kolik stálo. */
+export const OTHER_PROJECTS = "Ostatní projekty";
+/** Souhrnné řádky nejsou projekt, nejde o nich říct, zda je hub hlídá. */
+export const summaryRow = (name: string) => [SMALL, UNASSIGNED, NO_REPO, SHARED, OTHER_PROJECTS, "Ostatní"].includes(name);
+/** Rozpis podle projektů nebo repozitářů. Vedle součtu účtu je jen doplněk: když na něj nesedí, raději chybí. */
+export function projectParts(parts: CostPart[], sum: { amount: number; projected: number | null }): CostPart[] | undefined {
+  const listed = parts.reduce((s, p) => s + p.amount, 0);
+  const gap = sum.amount - listed;
+  if (gap < -(0.05 + sum.amount * 0.05)) return;
+  const size = (p: CostPart) => Math.max(p.amount, p.projected ?? 0);
+  const small = (p: CostPart) => Math.abs(size(p)) < 0.005;
+  const sorted = parts.filter((p) => !small(p)).sort((a, b) => size(b) - size(a) || a.name.localeCompare(b.name));
+  const rest = sorted.splice(MAX_PROJECTS);
+  const add = (name: string, amount: number, projected: number | null) => {
+    const same = sorted.find((p) => p.name === name);
+    if (!same) return void sorted.push({ name, amount, projected });
+    same.amount += amount;
+    same.projected = same.projected === null || projected === null ? null : same.projected + projected;
+  };
+  const merge = (name: string, list: CostPart[]) => {
+    const amount = list.reduce((s, p) => s + p.amount, 0);
+    const projected = list.some((p) => p.projected === null) ? null : list.reduce((s, p) => s + p.projected!, 0);
+    if (Math.max(Math.abs(amount), Math.abs(projected ?? 0)) >= 0.005) add(name, amount, projected);
+  };
+  merge(OTHER_PROJECTS, rest);
+  merge(SMALL, parts.filter(small));
+  if (gap > 0.01) add(UNASSIGNED, gap, sum.projected === null ? null : gap);
+  return sorted.map((p) => ({ name: p.name, amount: round(p.amount), projected: p.projected === null ? null : round(p.projected) }));
 }
 
 /** Součty počítej z nezaokrouhlených hodnot, drobné položky se jinak ztratí. */

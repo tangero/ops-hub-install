@@ -1,5 +1,18 @@
 [
   {
+    "verze": "2027.1.1.2",
+    "nazev": "Kde rostou náklady",
+    "novinky": [
+      "Náklady ukážou, který repozitář na GitHubu a projekt na Vercelu útratu dělá, a co proti minulému měsíci roste.",
+      "Náklady upozorní na repozitáře a projekty, za které platíš, ale v hubu mezi weby nejsou. Zapomenutá útrata se tak nepřehlédne.",
+      "Weby jedné skupiny jsou v přehledu vidět rovnou, spojuje je stejná barva. Účty pro náklady se vešly na jeden řádek pod tabulkou."
+    ],
+    "opravy": [],
+    "udelej": [
+      "Máš-li weby v souboru weby.yml, doplň u nich repo, ať hub pozná, které repozitáře na GitHubu k nim patří. Jinak nemusíš nic."
+    ]
+  },
+  {
     "verze": "2027.1.1",
     "nazev": "První kroky po instalaci",
     "novinky": [

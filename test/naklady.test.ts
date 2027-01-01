@@ -69,7 +69,8 @@ it("započítá GitHub po slevách, pevné licence jednou, rozpočet i minuty je
   );
   vi.stubGlobal("fetch", request);
   await runBilling(env, now, "github-billing");
-  expect(request).toHaveBeenCalledTimes(2);
+  // Měsíc, neúspěšný den a rozpis podle repozitářů.
+  expect(request).toHaveBeenCalledTimes(3);
   expect(request.mock.calls[0][0]).not.toContain("product=");
   expect((await values(env))[2]).toMatchObject({
     state: "ok",
@@ -259,7 +260,7 @@ it("při změně měsíce čeká na ceny, ověřená nula na GitHubu uzavře pro
   expect(await activeFindings(env.DB)).toHaveLength(1);
   calls.length = 0;
   await handleScheduled(env, first, "weby:\n  - name: example.org\n");
-  expect(calls).toEqual(["api.github.com", "api.github.com"]);
+  expect(calls).toEqual(["api.github.com", "api.github.com", "api.github.com"]);
   expect((await activeFindings(env.DB)).filter((f) => f.check_id === "billing.actions")).toHaveLength(0);
   expect(
     await env.DB.prepare("SELECT value,state FROM checks_current WHERE check_id='billing.actions'").first(),
@@ -358,7 +359,7 @@ it("GitHub přičte jen zbývající čas podle sedmi celých dní po slevách, 
   });
   await runBilling(env, at, "github-billing");
   const url = "https://api.github.com/users/demo/settings/billing/usage/summary?year=2026&month=12";
-  expect(calls).toEqual([url, ...[29, 28, 27, 26, 25, 24, 23].map((day) => url + "&day=" + day)]);
+  expect(calls).toEqual([url, ...[29, 28, 27, 26, 25, 24, 23].map((day) => url + "&day=" + day), url.replace("/summary", "")]);
   // 35 USD k 18 UTC + (14 + 3,50) / 7 denně po zbývajících 30 hodin.
   expect((await values(env, at))[2]).toMatchObject({
     amount: 35,
@@ -376,7 +377,7 @@ it("GitHub přičte jen zbývající čas podle sedmi celých dní po slevách, 
   expect(check).toMatchObject({ value: 21, state: "warn", message: expect.stringContaining("23,50 USD") });
   expect(check?.message).toContain("2100 min");
   expect((await values(env, new Date("2026-12-31T12:00:00Z")))[2]).toMatchObject({ amount: 35 });
-  expect(calls).toHaveLength(8);
+  expect(calls).toHaveLength(9);
   expect((await values(env, new Date("2027-01-01T00:00:00Z")))[2]).not.toHaveProperty("charges");
 });
 
@@ -405,6 +406,7 @@ it("za GitHub dočte i zbytek posledního dne, neovlivní nový rozpočet a uzá
   vi.stubGlobal("fetch", async (input: string) => {
     const p = new URL(input).searchParams;
     if (p.has("day")) return new Response(null, { status: 429 });
+    if (!input.includes("/summary")) return Response.json({ usageItems: [] });
     const jan = p.get("month") === "1";
     const netAmount = jan ? 1 : ++december === 1 ? 6 : 9;
     return Response.json({
@@ -446,6 +448,7 @@ it("prázdná uzávěrka GitHubu zachová starší částku za Actions do platn�
   let december = 0;
   vi.stubGlobal("fetch", async (input: string) => {
     const params = new URL(input).searchParams;
+    if (!input.includes("/summary")) return Response.json({ usageItems: [] });
     if (params.get("month") === "1")
       return Response.json({ ...report, timePeriod: { year: 2027, month: 1 }, usageItems: [] });
     return Response.json(++december === 1 ? { ...report, usageItems: [] } : report);
@@ -483,7 +486,8 @@ it("GitHub pro organizaci začíná nový měsíc bez předpovědi a použije je
   await runBilling(env, third, "github-billing");
   expect((await values(env, third))[2]).toMatchObject({ amount: 3, projected: 43.5, through: "2028-02-29" });
   const url = "https://api.github.com/organizations/demo/settings/billing/usage/summary?year=2028&month=2";
-  expect(recorded).toEqual([url, url, url + "&day=2", url + "&day=1"]);
+  const split = url.replace("/summary", "");
+  expect(recorded).toEqual([url, split, url, url + "&day=2", url + "&day=1", split]);
 });
 
 it("GitHub nezamění chybějící či nekonzistentní slevu za nulovou, platné zdroje sčítá před zaokrouhlením", () => {
@@ -525,7 +529,7 @@ it("neúplný, cizí či rozporný den neznehodnotí měsíc a nepoužije se ani
       .mockResolvedValueOnce(bad);
     vi.stubGlobal("fetch", read);
     await runBilling(env, now, "github-billing");
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(4);
     expect((await values(env))[2]).toMatchObject({
       state: "ok",
       amount: 2,
@@ -1145,7 +1149,7 @@ it("cron čte každý účet zvlášť, chráněné API vrací pouze přehled z 
   const sites = "weby:\n  - name: example.org\n";
   expect(await handleScheduled(env, now, sites)).toBe(true);
   await handleScheduled(env, new Date("2026-12-16T12:15:00Z"), sites);
-  expect(costs.sort()).toEqual([...entries.keys(), ...Array(7).fill("api.github.com")].sort());
+  expect(costs.sort()).toEqual([...entries.keys(), ...Array(8).fill("api.github.com")].sort());
   expect((await page()).status).toBe(401);
   expect((await page(env.MCP_TOKEN)).status).toBe(401);
   expect((await page(env.READ_TOKEN, "POST")).status).toBe(405);
@@ -1156,7 +1160,7 @@ it("cron čte každý účet zvlášť, chráněné API vrací pouze přehled z 
   for (const hidden of [team, scope, ...[...entries.values()].map((x) => x.token), "neukladat", "user/demo"]) {
     expect(content).not.toContain(hidden);
   }
-  expect(costs).toHaveLength(10);
+  expect(costs).toHaveLength(11);
   const overview = await handleFetch(
     new Request("https://hub.example.org/v1/overview", {
       headers: { authorization: "Bearer " + env.READ_TOKEN },
@@ -1265,3 +1269,177 @@ async function mcpCosts(env: Env) {
   const data = (await response.json()) as any;
   return JSON.parse(data.result.content[0].text).data;
 }
+
+describe("náklady podle projektů a růst", () => {
+  const usage = (date: string, repositoryName: string | undefined, netAmount: number, sku = "actions_linux") => ({
+    date: date + "T00:00:00Z", product: "Actions", sku, unitType: sku === "license" ? "seats" : "minutes", netAmount, repositoryName,
+  });
+
+  it("GitHub rozdělí útratu po repozitářích, odhadne ji stejným tempem jako účet a srovná s minulým měsícem", async () => {
+    const env = { DB: makeDb(), ...github };
+    const before = new Date("2026-11-30T12:00:00Z");
+    const month = (input: string) => Number(new URL(input).searchParams.get("month"));
+    vi.stubGlobal("fetch", async (input: string) => {
+      const day = Number(new URL(input).searchParams.get("day")) || undefined;
+      const november = month(input) === 11;
+      // Denní souhrny: 7 USD 10. a 15. prosince.
+      if (day)
+        return Response.json({
+          ...report, timePeriod: { year: 2026, month: month(input), day },
+          usageItems: !november && [10, 15].includes(day) ? [{ ...report.usageItems[0], netAmount: 7 }] : [],
+        });
+      if (month(input) === 1) return Response.json({ ...report, user: "jiny" });
+      if (input.includes("/summary"))
+        return Response.json({
+          ...report,
+          timePeriod: { year: 2026, month: month(input) },
+          usageItems: [{ ...report.usageItems[0], netAmount: november ? 12 : 24 }],
+        });
+      return Response.json({
+        usageItems: november
+          ? [usage("2026-11-03", "stary", 9), usage("2026-11-04", "stabilni", 3)]
+          : [usage("2026-12-02", "stabilni", 2), usage("2026-12-10", "novy", 7), usage("2026-12-15", "novy", 7), usage("2026-12-01", undefined, 5, "license")],
+      });
+    });
+    await runBilling(env, before, "github-billing");
+    await runBilling(env, now, "github-billing");
+    const data = (await values(env))[2];
+    expect(data).toMatchObject({ amount: 24, previous: { period: "2026-11", amount: 12 } });
+    // Nový repozitář: 14 USD dosud + 14 / 7 denně × 15,5 dne. Starý se ukáže s nulou, licence se neopakuje.
+    expect(data.projects).toEqual([
+      { name: "novy", amount: 14, projected: 45, previous: 0, change: 45 },
+      { name: "Bez repozitáře", amount: 5, projected: 5, previous: 0, change: 5 },
+      { name: "stabilni", amount: 2, projected: 2, previous: 3, change: -1 },
+      { name: "Nepřiřazeno", amount: 3, projected: 3, previous: 0, change: 3 },
+      { name: "stary", amount: 0, projected: 0, previous: 9, change: -9 },
+    ]);
+    // Neuzavřený prosinec se za konečnou částku nevydává.
+    const newYear = new Date("2027-01-01T12:00:00Z");
+    expect((await values(env, newYear))[2].previous).toBeUndefined();
+    // Po uzávěrce nový měsíc bez položek ukáže, za co se platilo v minulém.
+    await env.DB.prepare("UPDATE costs SET projected=NULL,measured_at='2027-01-01T10:00:00Z' WHERE period='2026-12'").run();
+    const january = (await values(env, newYear))[2];
+    expect(january).toMatchObject({ amount: null, previous: { amount: 24 } });
+    expect(january.projects?.[0]).toEqual({ name: "novy", amount: null, projected: null, previous: 14 });
+  });
+
+  it("rozpis, který nesedí na součet, nebo ho GitHub odmítne, se neukáže a částka zůstane", async () => {
+    for (const bad of [Response.json({ usageItems: [usage("2026-12-02", "a", 40)] }), new Response(null, { status: 403 }), Response.json({ usageItems: [usage("2026-11-02", "a", 1)] })]) {
+      const env = { DB: makeDb(), ...github };
+      vi.stubGlobal("fetch", async (input: string) =>
+        new URL(input).searchParams.has("day") ? new Response(null, { status: 429 }) : input.includes("/summary") ? Response.json(report) : bad.clone(),
+      );
+      await runBilling(env, now, "github-billing");
+      const data = (await values(env))[2];
+      expect(data).toMatchObject({ state: "ok", amount: 16 });
+      expect(data.projects).toBeUndefined();
+    }
+  });
+
+  it("odhad repozitáře a účtu se shodne i po výpadku denních souhrnů a ověřená nula nechá historii", async () => {
+    const env = { DB: makeDb(), ...github };
+    let net = 14;
+    vi.stubGlobal("fetch", async (input: string) =>
+      new URL(input).searchParams.has("day") ? new Response(null, { status: 429 })
+        : input.includes("/summary") ? Response.json({ ...report, usageItems: [{ ...report.usageItems[0], netAmount: net }] })
+          : Response.json({ usageItems: [usage("2026-12-10", "dilna", 14)] }));
+    await runBilling(env, now, "github-billing");
+    let data = (await values(env))[2];
+    expect(data.projects?.[0].projected).toBe(data.projected);
+    const id = (await env.DB.prepare("SELECT project_id FROM costs").first<{ project_id: string }>())!.project_id;
+    await closedMonth(env, id, "GitHub", 30, { projects: [{ name: "dilna", amount: 30, projected: null }] });
+    net = 0;
+    await env.DB.prepare("DELETE FROM costs WHERE period='2026-12'").run();
+    await runBilling(env, now, "github-billing");
+    data = (await values(env))[2];
+    expect(data.projects).toEqual([{ name: "dilna", amount: 0, projected: 0, previous: 30, change: -30 }]);
+  });
+
+  const closedMonth = (env: { DB: D1Database }, id: string, service: string, amount: number, detail: object, period = "2026-11") =>
+    env.DB.prepare("INSERT INTO costs(period,service,project_id,currency,amount,measured_at,basis,detail) VALUES(?,?,?,'USD',?,?,'x',?)")
+      .bind(period, service, id, amount, "2026-12-02T10:00:00Z", JSON.stringify({ asOf: "2026-11-30", items: [], ...detail })).run();
+
+  it("přesun přes hranici ostatních projektů ani dílčí výpis nevypadá jako růst nebo pokles", async () => {
+    const env = { DB: makeDb(), ...github, ...cloud };
+    vi.stubGlobal("fetch", async (input: string) =>
+      input.includes("cloudflare") ? Response.json({ result: [{ ...cf, x_ProductFamilyName: "D1" }, { ...cf, BillingAccountId: null }], success: true })
+        : new URL(input).searchParams.has("day") ? new Response(null, { status: 429 })
+          : input.includes("/summary") ? Response.json({ ...report, usageItems: [{ ...report.usageItems[0], netAmount: 12 }] })
+            : Response.json({ usageItems: [usage("2026-12-10", "stary", 7), usage("2026-12-10", "povyseny", 5)] }));
+    await runBilling(env, now, "github-billing");
+    await runBilling(env, now, "cloudflare-billing");
+    const ids = (await env.DB.prepare("SELECT project_id,service FROM costs").all<{ project_id: string; service: string }>()).results;
+    const idOf = (service: string) => ids.find((r) => r.service === service)!.project_id;
+    await closedMonth(env, idOf("GitHub"), "GitHub", 11, { projects: [{ name: "stary", amount: 6, projected: null }, { name: "Ostatní projekty", amount: 5, projected: null }] });
+    await closedMonth(env, idOf("Cloudflare"), "Cloudflare", 20, { items: [{ name: "Workers", amount: 20, projected: null }] });
+    const [cloudflare, , data] = await values(env);
+    expect(data.projects?.find((p) => p.name === "povyseny")).not.toHaveProperty("change");
+    expect(data.projects?.find((p) => p.name === "stary")).toHaveProperty("change");
+    expect(cloudflare).toMatchObject({ state: "partial" });
+    expect(cloudflare.items?.map((i) => i.name)).toEqual(["D1"]);
+    expect(cloudflare.previous).toBeUndefined();
+  });
+
+  it("placený projekt, který hub nehlídá, označí, a bez známých repozitářů nic netvrdí", async () => {
+    const env = { DB: makeDb(), ...github, ...vercel };
+    vi.stubGlobal("fetch", async (input: string) =>
+      input.includes("vercel") ? new Response(jsonl(...["blog", "portal", "zapomenuty", "stary"].map((ProjectName) => ({ ...vc, Tags: { ProjectName } })), { ...vc, Tags: {} }))
+        : new URL(input).searchParams.has("day") ? new Response(null, { status: 429 })
+          : input.includes("/summary") ? Response.json({ ...report, usageItems: [{ ...report.usageItems[0], netAmount: 9 }] })
+            : Response.json({ usageItems: [usage("2026-12-10", "Dilna", 4), usage("2026-12-10", "propr", 3), usage("2026-12-10", undefined, 2)] }));
+    await runBilling(env, now, "github-billing");
+    await runBilling(env, now, "vercel-billing");
+    const sites = async (i: number) => Object.fromEntries((await values(env))[i].projects!.map((p) => [p.name, p.site]));
+    expect(await sites(2)).toEqual({ Dilna: undefined, propr: undefined, "Bez repozitáře": undefined });
+    await env.DB.prepare(
+      "INSERT INTO projects(id,name,repo,level,tier,url,active,updated_at) VALUES('w1','Moje dílna','demo/dilna',1,'weby','https://dilna.cz/',1,'x'),('w3','Cizí','firma/propr',1,'weby','https://cizi.cz/',1,'x'),('portal.vercel.app','portal.vercel.app',NULL,1,'weby','https://portal.vercel.app/',1,'x'),('w2','Blog',NULL,1,'weby','https://www.blog.cz/',1,'x'),('stary','Starý','propr',1,'weby','https://stary.cz/',0,'x')",
+    ).run();
+    // Vyřazený web už repozitář nezastupuje.
+    expect(await sites(2)).toEqual({ Dilna: "Moje dílna", propr: null, "Bez repozitáře": undefined });
+    expect(await sites(1)).toEqual({ blog: "Blog", portal: "portal.vercel.app", zapomenuty: null, stary: null, "Společné pro tým": undefined });
+  });
+
+  it("drobné částky z rozpisu nezmizí", async () => {
+    const env = { DB: makeDb(), ...vercel };
+    vi.stubGlobal("fetch", async () => new Response(jsonl(...Array.from({ length: 10 }, (_, i) => ({ ...vc, BilledCost: 0.0001, Tags: { ProjectName: "p" + i } })), { ...vc, BilledCost: 0.005, Tags: {} })));
+    const cost = (await focusCost(env, now, "vercel-billing", team))!;
+    expect(cost.detail?.projects?.reduce((s, p) => s + p.amount, 0)).toBeCloseTo(cost.amount, 2);
+  });
+
+  it("uzávěrku bez rozpisu dočte jednou, aby bylo s čím srovnávat", async () => {
+    const env = { DB: makeDb(), ...github };
+    const january = new Date("2027-01-02T12:00:00Z");
+    const id = await account(env.DB, "github-billing", "GitHub", "user/demo", january);
+    await env.DB.prepare(
+      "INSERT INTO costs(period,service,project_id,currency,amount,measured_at,basis,detail) VALUES('2026-12','GitHub',?,'USD',16,?,'x',?)",
+    ).bind(id, "2027-01-01T10:00:00Z", JSON.stringify({ asOf: "2026-12-31", items: [{ name: "Copilot", amount: 16, projected: null }] })).run();
+    await env.DB.prepare("INSERT INTO sources(project_id,source,interval_min,first_attempt_at) VALUES(?,'hub-github-billing',1440,?)")
+      .bind(id, "2026-12-15T00:00:00Z").run();
+    let december = 0;
+    vi.stubGlobal("fetch", async (input: string) => {
+      const params = new URL(input).searchParams;
+      if (params.get("month") === "1") return Response.json({ ...report, timePeriod: { year: 2027, month: 1 }, usageItems: [] });
+      if (input.includes("/summary")) return december++, Response.json(report);
+      return Response.json({ usageItems: [usage("2026-12-20", "dilna", 16)] });
+    });
+    await runBilling(env, january, "github-billing");
+    await runBilling(env, new Date("2027-01-03T12:00:00Z"), "github-billing");
+    expect(december).toBe(1);
+    const stored = await env.DB.prepare("SELECT detail FROM costs WHERE period='2026-12'").first<{ detail: string }>();
+    expect(JSON.parse(stored!.detail).projects).toEqual([{ name: "dilna", amount: 16, projected: null }]);
+  });
+
+  it("Vercel sečte projekty podle značky, paušál týmu zvlášť a názvy zón Cloudflare neukládá", async () => {
+    const env = { DB: makeDb(), ...vercel, ...cloud };
+    const row = (ProjectName: string | undefined, BilledCost: number) => ({ ...vc, BilledCost, Tags: ProjectName ? { ProjectName } : {} });
+    vi.stubGlobal("fetch", async (input: string) =>
+      input.includes("vercel") ? new Response(jsonl(row("dilna", 3), row("dilna", 1), row("blog", 2), row(undefined, 9))) : Response.json({ result: [cf], success: true }),
+    );
+    const cost = (await focusCost(env, now, "vercel-billing", team))!;
+    expect(cost.detail?.projects?.map((p) => [p.name, p.amount])).toEqual([["Společné pro tým", 9], ["dilna", 4], ["blog", 2]]);
+    expect(cost.detail!.projects!.reduce((s, p) => s + p.projected!, 0)).toBeCloseTo(cost.projected!, 4);
+    const other = (await focusCost(env, now, "cloudflare-billing", scope))!;
+    expect(other.detail?.projects).toBeUndefined();
+    expect(JSON.stringify(other)).not.toContain("neukladat");
+  });
+});
