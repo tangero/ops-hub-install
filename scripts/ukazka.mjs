@@ -21,7 +21,7 @@ const intro = `<section id="demo" aria-label="Místní ukázka">
    <div role="status">Na kartě K řešení začni nálezem Dostupnost webu. Pak vyzkoušej, co se stane při chybějícím měření a po opravě.</div>
  </section>`;
 const css = `
-#access,#connectAgent,#addSite,#login {display:none!important}
+#access,#connectAgent,#settings,#settingsMenu,#login {display:none!important}
 #demo {margin:16px 0 0;padding:14px 18px;background:#eef7f7;border:1px solid #b5d5d4;border-radius:10px;color:#234654;font-size:14px}
 #demo strong {color:#06545c}
 #demo .sim,#demo [role=group]{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

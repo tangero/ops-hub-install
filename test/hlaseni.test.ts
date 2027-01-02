@@ -166,7 +166,7 @@ it("vlastní jména webu jsou platná i vedle kontrol hubu a denních metrik", a
   expect((await submit({ checks, metrics: [metrics(7)] }, 1)).status).toBe(202);
   expect((await state()).map((c) => c.check_id)).toEqual([...ids].sort());
   expect(await db.prepare("SELECT value FROM metric_daily").first()).toEqual({ value: 7 });
-  for (const id of ["web.uptime", "web.health", "security.alerts", "security.triage", "traffic.visits",
+  for (const id of ["web.uptime", "web.health", "security.alerts", "security.triage", "security.waiting", "traffic.visits",
     "gsc.search", "ai.roboti", "ambersight.summary", "billing.actions", "billing.railway", "hub.billing.cloudflare", "hub.billing.vercel", "domain.expires",
     "cf.cost", "cf.crons:test", "guard.policy", "hub.expiry:ai", "hub:test", "finding:12", "zaloha:silent"]) {
     expect(valid({ checks: [{ id, state: "ok" }] }), id).toBe(false);

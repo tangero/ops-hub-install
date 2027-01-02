@@ -67,11 +67,11 @@ Soubory `weby.yml`, `wrangler.toml` a `.dev.vars` jsou jen na tvém počítači.
 
 ## Změna webů
 
-**Na stránce hubu** přidáš weby volbou *Weby → Přidat web nebo službu*. Dokud v kopii z tlačítka žádný web nemáš, otevře se okno samo. Když chybí připojení ke Cloudflare nebo Vercelu, ukáže postup. Hub najde domény, Workery a projekty Pages v tvém účtu Cloudflare a projekty na Vercelu, vyzkouší je a odpovídající zaškrtne. Zkušební adresy nechá na tobě. Funguje to stejně po instalaci tlačítkem i z terminálu, účty připojíš podle části [Hledání webů](#hledání-webů). Weby odjinud a subdomény, které v nabídce chybí, vlož jako seznam, každou adresu na nový řádek. Hlídat se začnou až po stisku *Přidat*.
+**Na stránce hubu** přidáš weby volbou *Nastavení → Přidat web nebo službu*. Dokud v kopii z tlačítka žádný web nemáš, otevře se okno samo. Když chybí připojení ke Cloudflare nebo Vercelu, ukáže postup. Hub najde domény, Workery a projekty Pages v tvém účtu Cloudflare a projekty na Vercelu, vyzkouší je a odpovídající zaškrtne. Zkušební adresy nechá na tobě. Funguje to stejně po instalaci tlačítkem i z terminálu, účty připojíš podle části [Hledání webů](#hledání-webů). Weby odjinud a subdomény, které v nabídce chybí, vlož jako seznam, každou adresu na nový řádek. Hlídat se začnou až po stisku *Přidat*.
 
-Pro pozastavení nebo odebrání otevři *Weby → Správa webů*. Po volbě *Pozastavit* se měření a příjem hlášení zastaví. Tlačítkem *Obnovit hlídání* vrátíš stejný web s historií a původním klíčem. Volba *Odebrat* vyžaduje druhé potvrzení. Odvolá klíč, oddělí historii a vyhradí původní ID. Pokud později přidáš stejnou adresu, hub jí přidělí jiné ID.
+Pro pozastavení nebo odebrání otevři *Nastavení → Správa webů*. Po volbě *Pozastavit* se měření a příjem hlášení zastaví. Tlačítkem *Obnovit hlídání* vrátíš stejný web s historií a původním klíčem. Volba *Odebrat* vyžaduje druhé potvrzení. Odvolá klíč, oddělí historii a vyhradí původní ID. Pokud později přidáš stejnou adresu, hub jí přidělí jiné ID.
 
-**Skupiny webů.** Weby se stejnou hlavní doménou, třeba `mujweb.cz` a `blog.mujweb.cz`, hub ukáže v tabulce pod sebou a označí je stejnou barvou. V *Weby → Skupiny webů* můžeš skupinu přejmenovat, web přesunout, osamostatnit nebo založit skupinu vlastní. Měření ani upozornění se tím nemění, zprávy chodí dál za každý web zvlášť. Funguje to stejně po instalaci tlačítkem i z terminálu.
+**Skupiny webů.** Weby se stejnou hlavní doménou, třeba `mujweb.cz` a `blog.mujweb.cz`, hub ukáže v tabulce pod sebou a označí je stejnou barvou. V *Nastavení → Skupiny webů* můžeš skupinu přejmenovat, web přesunout, osamostatnit nebo založit skupinu vlastní. Měření ani upozornění se tím nemění, zprávy chodí dál za každý web zvlášť. Funguje to stejně po instalaci tlačítkem i z terminálu.
 
 **Po instalaci z terminálu** máš navíc soubor `weby.yml`. Weby přidané na stránce ho jen doplňují a uložené jsou v databázi hubu. Web, který je v obou, se řídí souborem. Když chceš web přesunout ze stránky do souboru, dej mu tam stejné `id`, jinak začne s prázdnou historií. Pozastavený web nejdřív obnov. Ze seznamu na stránce ho hub pak vyřadí sám. Weby ze souboru na stránce pozastavit ani upravit nejde. Uprav `weby.yml` a spusť
 
@@ -87,7 +87,9 @@ Do `url` uveď veřejnou stránku přes HTTPS. Do `url`, `health_url`, `admin_ur
 
 Volitelná adresa `health_url` má vracet JSON do 64 KiB. Vyzkoušej třeba `{"status":"healthy","issues":[]}`. Úspěch značí `ok`, `healthy` nebo `up`, varování `warn`, `warning` nebo `degraded` a problém `fail`, `error`, `unhealthy` nebo `down`. Otevřené potíže může aplikace popsat v seznamu `alerts` nebo `issues`. Neprázdný seznam u úspěšného stavu vyvolá varování. Přihlašovací údaje, jména lidí ani klíče do adres a odpovědí nepatří.
 
-**Text, který na stránce nesmí chybět.** Web někdy odpovídá, ale místo obsahu ukazuje chybu. Opiš kousek textu, který vidí každý návštěvník, třeba nadpis. Když zmizí, přijde upozornění. V kopii z tlačítka ho nastavíš ve *Weby → Správa webů → Text a rychlost*, po instalaci z terminálu polem `expected_text` ve `weby.yml`. Na velikosti písmen nezáleží, jinak musí text souhlasit přesně a mít nejvýš 100 znaků. Hub čte prvních 64 KB stránky a nespouští skripty, takže text doplněný až v prohlížeči nenajde. Když text na webu změníš, uprav ho i tady.
+**Nastavení webu na stránce.** *Nastavení → Správa webů → Nastavení* u webu ukáže, co hub u webu hlídá a co chybí. Kontrolu zdraví zkusí najít tlačítko *Najít za mě*, a to na `/health`, `/api/health` a `/healthz`. Uzná jen JSON se známým stavem. Repozitář na GitHubu a projekt na Vercelu slouží k přiřazení [nákladů](#náklady-na-služby). U webu přidaného z nabídky Vercelu se vyplní samy, když je projekt propojený s GitHubem. Ve `weby.yml` jsou to pole `health_url`, `vercel_project` a `cost_repo`. Pole `repo` tam slouží k hlídání zranitelností a náklady se podle něj přiřadí také.
+
+**Text, který na stránce nesmí chybět.** Web někdy odpovídá, ale místo obsahu ukazuje chybu. Opiš kousek textu, který vidí každý návštěvník, třeba nadpis. Když zmizí, přijde upozornění. V kopii z tlačítka ho nastavíš ve *Nastavení → Správa webů → Nastavení* u webu, po instalaci z terminálu polem `expected_text` ve `weby.yml`. Na velikosti písmen nezáleží, jinak musí text souhlasit přesně a mít nejvýš 100 znaků. Hub čte prvních 64 KB stránky a nespouští skripty, takže text doplněný až v prohlížeči nenajde. Když text na webu změníš, uprav ho i tady.
 
 **Poslední nasazení u výpadku.** Běží-li web na Cloudflare a hub má klíč k účtu, upozornění na výpadek uvede poslední nasazení z předchozích 24 hodin: čas, verzi a název Workeru nebo projektu Pages. Najdeš ho i v detailu nálezu a v zadání pro AI asistenta. Je to vodítko, ne důkaz příčiny. Nic nenastavuješ. U webu jinde nebo u Workeru připojeného přes routu hub napíše, že nasazení nezná, a výpadek ohlásí stejně.
 
@@ -305,7 +307,7 @@ U starší instalace zkontroluj také `preview_urls = false` v horní části `w
 
 Že neproběhla noční záloha, na webu nepoznáš. Hub to pohlídá: úloha na konci zavolá svou tajnou adresu, a když se neozve dvojnásobek intervalu, přijde upozornění. U denní zálohy tedy po dvou dnech. Funguje to stejně po instalaci tlačítkem i z terminálu.
 
-1. V hubu otevři *Weby → Pravidelné úlohy → Přidat úlohu*. Vyber web, napiš název a jak často úloha běží, nejméně jednou za 15 minut.
+1. V hubu otevři *Nastavení → Pravidelné úlohy → Přidat úlohu*. Vyber web, napiš název a jak často úloha běží, nejméně jednou za 15 minut.
 2. Zkopíruj adresu nebo hotový příkaz. Hub je ukáže jen jednou. Když je ztratíš, zvol *Vyměnit adresu*, stará tím přestane platit.
 3. Příkaz přidej na konec úlohy a jednou ho spusť ručně. Tlačítko *Ověřit, že se ohlásila* potvrdí, že dorazil.
 
@@ -390,6 +392,15 @@ Když sis kód upravil a nová verze mění stejný soubor, workflow skončí ch
 
 ## Odinstalace
 
+**Po instalaci tlačítkem** terminál nepotřebuješ:
+
+1. V Cloudflare otevři *Workers & Pages*, vyber svůj hub a v *Settings* ho smaž.
+2. V části s databázemi D1 smaž databázi hubu. Jmenuje se `ops-hub`, pokud sis při instalaci nezvolil jiný název. Tím nevratně zmizí celá historie.
+3. Na GitHubu smaž repozitář, který instalace založila.
+4. V Cloudflare otevři *My Profile → API Tokens* a zruš klíč, který jsi pro hub vytvořil. Passkey odeber ve správci hesel.
+
+**Po instalaci z terminálu:**
+
 ```bash
 npm run wrangler -- delete
 npm run wrangler -- d1 delete DB
@@ -398,6 +409,18 @@ npm run wrangler -- d1 delete DB
 Spouštěj je ve složce hubu, jméno si berou z `wrangler.toml`. Samotné `npx wrangler` by použilo `wrangler.jsonc`, šablonu pro tlačítko Deploy to Cloudflare. Repozitář `ops-hub-bezpecnost` smaž na GitHubu. Druhý příkaz nevratně smaže historii. Pak zruš klíče, které jsi pro hub vytvořil.
 
 ## Když něco nejde
+
+**Po instalaci tlačítkem:**
+
+| Co vidíš | Co s tím |
+|---|---|
+| Nasazení skončilo chybou | V Cloudflare otevři svůj Worker, záložku *Deployments*, a přečti si chybu sestavení. Po opravě spusť nasazení znovu, hotové kroky databáze se přeskočí |
+| Adresa hubu neodpovídá | Nová adresa `workers.dev` může začít fungovat až po několika minutách |
+| Hub chce nový jednorázový kód | Uplynulo 30 minut, nebo kód nemá 32 až 128 znaků bez mezer a diakritiky. Ulož nový podle části [Přihlášení po instalaci tlačítkem](#přihlášení-po-instalaci-tlačítkem) |
+| Hub nenašel moje weby | Klíč chybí, vypršel, nebo nevidí správný účet. Hub napíše, co mu schází. Weby odjinud vlož ručně |
+| Dole na stránce svítí červeně některá úloha | Vedle jména je důvod, nejčastěji chybějící oprávnění klíče |
+
+**Po instalaci z terminálu:**
 
 | Co vidíš | Co s tím |
 |---|---|
@@ -509,11 +532,11 @@ Každý účet zapneš zvlášť. V kopii z tlačítka otevři u Workeru **Setti
 
 Po zapnutí ověř v **Měření**, že služba odpovídá. Hub načítá výpis jednou denně. V kopii z tlačítka má každý výpis samostatný běh. Rozsáhlý výpis může překročit výpočetní limit tarifu Free, upozornění na výpadky běží dál. **Obnovit** načte uložený výsledek, nové měření může správce spustit příkazem `npm run kontrola -- --nacist` při instalaci z terminálu. Odpojíš-li účet, odstraň jeho klíč i identifikátor.
 
-U **GitHubu** porovnej první číslo v pásu se sloupcem **Billed amount**. Rozbalením účtu uvidíš i hrubou částku (**Gross amount**) a slevy. Při úplných údajích odhad počítá s tempem za sedm uzavřených dnů v UTC. Na začátku měsíce používá jen dokončené dny tohoto měsíce. Pokud denní údaje chybějí, v detailu poznáš, že se použil průměr od začátku měsíce. Pro čtení měsíce a jednotlivých dnů stačí stejný klíč.
+U **GitHubu** porovnej první číslo v pásu se sloupcem **Billed amount**. Rozbalením účtu uvidíš i hrubou částku (**Gross amount**) a slevy. Odhad vychází ze spotřeby za posledních sedm uzavřených dnů a odečte běhy, které máš v ceně tarifu. Běhy veřejných repozitářů jsou zdarma, proto je nepočítá. V detailu uvidíš, kolik z ceny tarifu ještě zbývá. Pokud podrobné údaje chybějí, detail to řekne. Stačí stejný klíč.
 
 **Kde náklady rostou.** Po rozbalení účtu vidíš útratu GitHubu po repozitářích a Vercelu po projektech, u všech tří služeb i po produktech. Vedle je minulý měsíc a rozdíl. Co roste nejvíc, je nad seznamem. Nad ním hub upozorní i na projekty, za které platíš, ale mezi hlídanými weby nejsou. U GitHubu to pozná, jen když mají weby v souboru vyplněný `repo`. Srovnání se objeví třetí uzavřený den v měsíci. Cloudflare ve výpisu neuvádí, který Worker útratu způsobil. Názvy repozitářů a projektů se ukládají do databáze tvého hubu a vidí je každý, kdo smí hub číst. Nový klíč nepotřebuješ.
 
-U Cloudflare a Vercelu vychází odhad z uzavřených dnů od začátku měsíce. Cloudflare používá UTC, Vercel čas Los Angeles. Na začátku měsíce hub čeká na první položky. Pokud předtím nastal výpadek, poplach trvá až do úspěšného čtení. U všech tří služeb hub doplní i výpis za minulý měsíc. U Cloudflare značka **Část** znamená, že výpis obsahuje také položky bez účtu nebo v jiné měně. V součtu jsou jen částky v USD přiřazené tvému účtu. Chybějící či opožděné údaje poznáš podle popisku a pomlčky. Faktura se může lišit kvůli paušálu, kreditům, daním nebo jinému dni začátku účtování.
+U Cloudflare a Vercelu vychází odhad z uzavřených dnů od začátku měsíce. Dokud jich je málo, doplní je průměr minulého měsíce. Cloudflare používá UTC, Vercel čas Los Angeles. Na začátku měsíce hub čeká na první položky. Pokud předtím nastal výpadek, poplach trvá až do úspěšného čtení. U všech tří služeb hub doplní i výpis za minulý měsíc. U Cloudflare značka **Část** znamená, že výpis obsahuje také položky bez účtu nebo v jiné měně. V součtu jsou jen částky v USD přiřazené tvému účtu. Chybějící či opožděné údaje poznáš podle popisku a pomlčky. Faktura se může lišit kvůli paušálu, kreditům, daním nebo jinému dni začátku účtování.
 
 ### Další zúčtovací období
 

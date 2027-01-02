@@ -129,8 +129,13 @@ try {
     await page.click("#refresh");
     await page.getByText("Zatím nehlídám žádný web.").waitFor();
     assert.equal(await page.locator("#inspector").evaluate((d) => d.open), false);
+    await page.click("#settings");
+    assert.equal(await page.locator("#openAdd").isVisible(), true);
     assert.equal(await page.locator("#editSites").isVisible(), false);
     assert.equal(await page.locator("#editJobs").isVisible(), false);
+    await fits("nabidka-nastaveni");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#openAdd").isVisible(), false);
     await fits("prazdny");
     await page.getByRole("button", { name: "Nastavit upozornění" }).click();
     await page.getByRole("heading", { name: "Upozornění", exact: true }).waitFor();
@@ -159,6 +164,7 @@ try {
     await page.click('[data-view="sites"]');
     assert.equal(await page.locator("#silent").isVisible(), true);
     // Bez připojených účtů hub řekne proč nic nenabízí a ruční zadání funguje dál.
+    await page.click("#settings");
     await page.click("#openAdd");
     await page.getByText("Zatím není připojený žádný účet").waitFor();
     await page.fill("#newSites", "http://example.com");
@@ -168,12 +174,13 @@ try {
     // Nabídka z Cloudflare: odpovídající web je zaškrtnutý, zkušební a nedostupný ne.
     const offered = [["a.cz", "ok", false], ["shop.a.cz", "fail", false], ["novy.pages.dev", "ok", true]];
     await page.route("**/v1/sites/find", (r) => r.fulfill({ json: {
-      items: offered.map(([name, , trial]) => ({ name, url: `https://${name}/`, from: trial ? "Pages" : "Workers", trial })),
+      items: offered.map(([name, , trial]) => ({ name, url: `https://${name}/`, from: trial ? "Pages" : name === "a.cz" ? "Vercel" : "Workers", trial, ...(name === "a.cz" && { vercel_project: "projekt-a", cost_repo: "ja/repo-a" }) })),
       hidden: { watched: 2, paused: 0, retired: 1 }, problems: ["Domény Workerů se nepodařilo načíst."], missing: ["Vercel"],
     } }), { times: 2 });
     await page.route("**/v1/sites/probe", (r) => r.fulfill({ json: {
       results: offered.map(([name, state]) => ({ url: `https://${name}/`, state, message: state === "ok" ? "HTTP 200" : "HTTP 500" })),
     } }), { times: 2 });
+    await page.click("#settings");
     await page.click("#openAdd");
     await page.getByText("zkušební jsem nechal na tobě").waitFor();
     await page.getByText("Připojit Vercel").waitFor();
@@ -193,24 +200,26 @@ try {
     await page.locator("#foundSites input").nth(1).uncheck();
     await page.getByRole("button", { name: "Přidat vybrané (3)" }).waitFor();
     await page.route("**/v1/sites", (r) => {
-      assert.deepEqual(r.request().postDataJSON().add, ["https://a.cz/", "b.cz", "https://c.cz/akce,2026.html"]);
+      assert.deepEqual(r.request().postDataJSON().add, [{ url: "https://a.cz/", vercel_project: "projekt-a", cost_repo: "ja/repo-a" }, "b.cz", "https://c.cz/akce,2026.html"]);
       return r.fulfill({ status: 409, json: { error: "Seznam webů se mezitím změnil." } });
     }, { times: 1 });
     await page.click("#addSites .primary");
     await page.getByText("Seznam webů se mezitím změnil.").waitFor();
     await page.click("#close");
+    await page.click("#settings");
     await page.click("#openAdd");
     // Doména .invalid nikdy neexistuje, výsledek je proto všude stejný.
     await page.fill("#newSites", "obchod.invalid");
     await page.click("#addSites .primary");
     await page.getByText("obchod.invalid hlídám. První výsledek: problém.").waitFor();
+    await page.getByRole("button", { name: "Nastavit, co dalšího hlídat" }).waitFor();
     assert.equal(await page.locator("#siteResult").getAttribute("class"), "err");
     await page.locator("#matrix").getByText("obchod.invalid", { exact: true }).waitFor();
     await fits("pridany");
     if (width === 1440) {
       const reader = await open(width, read);
       await reader.locator("#matrix").getByText("obchod.invalid", { exact: true }).waitFor();
-      assert.equal(await reader.locator("#addSite").isVisible(), false);
+      assert.equal(await reader.locator("#settings").isVisible(), false);
       await reader.click('[data-view="health"]');
       await reader.locator("#channels").waitFor();
       assert.equal(await reader.locator("#testAlerts").isVisible(), false);
@@ -285,15 +294,25 @@ try {
     await page.getByRole("heading", { name: "Co je nového" }).waitFor();
     await page.click("#close");
     await page.click('[data-view="sites"]');
+    await page.click("#settings");
     await page.click("#editSites");
-    // Text a rychlost: uložení, chyba ze serveru, výsledek prvního hledání.
-    await page.getByRole("button", { name: "Text a rychlost, obchod.invalid" }).click();
+    // Nastavení webu: uložení, chyba ze serveru, výsledek prvního hledání.
+    await page.getByRole("button", { name: "Nastavení, obchod.invalid" }).click();
     await fits("text-a-rychlost");
     const settings = () => page.evaluate(async () => (await api("/v1/monitoring")).sites.items[0]);
     const detail = "**/v1/projects/obchod.invalid*";
     await page.route(detail, (r) => r.fulfill({ json: { checks: [{ check_id: "hub.web.text", state: "fail" }] } }));
     await page.fill("#expectedText", "  Vítejte <b>u nás</b> ");
     await page.fill("#slowSeconds", "2.5");
+    await page.locator("#siteCoverage li", { hasText: "Kontrola zdraví · chybí" }).waitFor();
+    await page.route("**/v1/sites/health", (r) => r.fulfill({ json: { health_url: null, tried: ["https://obchod.invalid/health"] } }), { times: 1 });
+    await page.getByRole("button", { name: "Najít za mě" }).click();
+    await page.getByText("Nic jsem nenašel na /health.").waitFor();
+    await page.route("**/v1/sites/health", (r) => r.fulfill({ json: { health_url: "https://obchod.invalid/api/health", tried: [] } }), { times: 1 });
+    await page.getByRole("button", { name: "Najít za mě" }).click();
+    await page.getByText("Našel jsem https://obchod.invalid/api/health").waitFor();
+    await page.fill("#siteRepo", "ja/obchod");
+    await fits("nastaveni-webu");
     await page.click("#siteRules .primary");
     await page.locator("#siteResult.err", { hasText: "tenhle text na stránce není" }).waitFor();
     await page.unroute(detail);
@@ -301,19 +320,24 @@ try {
     const { id: _, ...saved } = await settings();
     assert.deepEqual(saved, {
       name: "obchod.invalid", url: "https://obchod.invalid/", expected_text: "Vítejte <b>u nás</b>", slow_seconds: 2.5,
+      cost_repo: "ja/obchod", health_url: "https://obchod.invalid/api/health",
     });
+    await page.click("#settings");
     await page.click("#editSites");
-    await page.getByRole("button", { name: "Text a rychlost, obchod.invalid" }).click();
+    await page.getByRole("button", { name: "Nastavení, obchod.invalid" }).click();
     assert.equal(await page.inputValue("#expectedText"), "Vítejte <b>u nás</b>");
     await page.fill("#expectedText", "\u200b");
     await page.click("#siteRules .primary");
     await page.getByText("Očekávaný text musí mít 1 až 100 znaků").waitFor();
     await page.fill("#expectedText", "");
     await page.fill("#slowSeconds", "");
+    await page.fill("#healthUrl", "");
+    await page.fill("#siteRepo", "");
     await page.click("#siteRules .primary");
     await page.locator("#siteResult.saved", { hasText: "nastavení je uložené." }).waitFor();
     assert.deepEqual(Object.keys(await settings()), ["id", "name", "url"]);
     // Pravidelná úloha: založení, adresa jen jednou, skutečné ohlášení, výměna a zrušení.
+    await page.click("#settings");
     await page.click("#editJobs");
     await page.getByText("Zatím žádná úloha.").waitFor();
     await page.click("#newJob");
@@ -348,6 +372,7 @@ try {
     // Událost zavření okna přijde až po kliknutí.
     await page.waitForFunction(() => !document.querySelector("#content").childElementCount);
     assert.ok(!(await page.content()).includes(address.split("/").at(-1)));
+    await page.click("#settings");
     await page.click("#editJobs");
     await page.locator("#jobList").getByText("Záloha <b>databáze</b>", { exact: true }).waitFor();
     await page.locator("#jobList").getByText("hlásí se včas · každý den · naposledy", { exact: false }).waitFor();
@@ -362,6 +387,7 @@ try {
     };
     await page.click("#close");
     await page.route("**/v1/jobs", stale, { times: 1 });
+    await page.click("#settings");
     await page.click("#editJobs");
     await page.getByText("zatím se neozvala", { exact: false }).waitFor();
     await page.getByRole("button", { name: "Vyměnit adresu, Záloha <b>databáze</b>" }).click();
@@ -377,6 +403,7 @@ try {
     await page.getByText("už nehlídám. Volání adresy z ní můžeš odstranit.").waitFor();
     await page.getByText("Zatím žádná úloha.").waitFor();
     await page.click("#close");
+    await page.click("#settings");
     await page.click("#editSites");
     await page.getByRole("button", { name: "Pozastavit", exact: true }).click();
     await page.locator("#siteList").getByText("obchod.invalid · pozastaveno", { exact: false }).waitFor();
@@ -431,7 +458,7 @@ try {
     await page.screenshot({ path: join(output, `passkey-vitej-${width}.png`) });
     // Přihlášení přežije obnovení stránky a skript ho nepřečte.
     await page.reload();
-    await page.locator("#addSite").waitFor();
+    await page.locator("#settings").waitFor();
     assert.equal(await page.evaluate(() => document.cookie), "");
     await welcomed(page);
     await page.click("#access");
@@ -442,7 +469,7 @@ try {
     await page.getByText("Tohle zařízení už passkey k hubu má.").waitFor();
     await page.getByRole("button", { name: "Odhlásit", exact: true }).click();
     await page.getByRole("button", { name: "Přihlásit přes passkey" }).click();
-    await page.locator("#addSite").waitFor();
+    await page.locator("#settings").waitFor();
     // Souhlas s agentem jen přes passkey, bez klíče správce.
     if (width === 390) {
       const back = "http://localhost:9/navrat";
@@ -459,7 +486,7 @@ try {
       await page.click("#approve");
       await page.waitForURL(/[?&]code=/);
       await page.goto(base);
-      await page.locator("#addSite").waitFor();
+      await page.locator("#settings").waitFor();
     }
     await welcomed(page);
     if (width === 390) {

@@ -1137,7 +1137,8 @@ function showSiteTools() {
   $("#connectAgent").hidden = !writable;
   // Skupiny a úlohy jsou v D1 u všech druhů hubu, i když je seznam webů jinde.
   const groupable = projectCount > 1;
-  $("#addSite").hidden = !writable || (!siteList && !projectCount);
+  $("#settings").hidden = !writable || (!siteList && !projectCount);
+  $("#settingsMenu").hidden = $("#settings").hidden;
   $("#openAdd").hidden = !siteList;
   $("#editGroups").hidden = !groupable;
   $("#editJobs").hidden = !projectCount;
@@ -1216,11 +1217,12 @@ $("#testAlerts").onclick = async () => {
     b.disabled = false;
   }
 };
-function siteResult(text, failed = false) {
+function siteResult(text, failed = false, /** @type {HTMLElement | null} */ action = null) {
   const p = $("#siteResult");
   p.hidden = !text;
   p.className = failed ? "err" : "saved";
   p.textContent = text;
+  if (action) p.append(" ", action);
 }
 async function changeSites(change) {
   const result = await api("/v1/sites", { revision: siteList.revision, ...change });
@@ -1252,8 +1254,8 @@ function showSiteList(error = "") {
       sure.focus();
     });
     if (!paused) {
-      const rules = button("Text a rychlost", () => showSiteRules(s));
-      rules.setAttribute("aria-label", "Text a rychlost, " + s.name);
+      const rules = button("Nastavení", () => showSiteRules(s));
+      rules.setAttribute("aria-label", "Nastavení, " + s.name);
       li.append(rules);
     }
     li.append(pause, ask);
@@ -1273,20 +1275,72 @@ function showSiteList(error = "") {
   );
 }
 $("#editSites").onclick = () => showSiteList();
+const settingsMenu = $("#settingsMenu");
+settingsMenu.addEventListener("beforetoggle", () => {
+  const place = $("#settings").getBoundingClientRect();
+  settingsMenu.style.top = place.bottom + scrollY + 6 + "px";
+  // Na úzkém displeji tlačítko stojí vlevo, nabídka nesmí přetéct přes okraj.
+  settingsMenu.style.right = Math.max(8, Math.min(document.documentElement.clientWidth - place.right, document.documentElement.clientWidth - 248)) + "px";
+});
+// Nabídku zavři dřív, než se otevře okno. Fokus se pak po jeho zavření vrátí na Nastavení. Výsledek se vypíše u přehledu webů.
+settingsMenu.addEventListener(
+  "click",
+  (e) => {
+    if (!(e.target instanceof HTMLButtonElement)) return;
+    settingsMenu.hidePopover?.();
+    if (currentView !== "sites") view("sites");
+  },
+  true,
+);
 
-/** Očekávaný text a mez pomalé odezvy jednoho webu. */
-function showSiteRules(s) {
+/** Co hub u webu hlídá a co chybí. Bez toho uživatel po přidání nepozná, že jde zapnout víc. */
+function siteCoverage(s) {
+  const rows = [
+    ["Dostupnost a rychlost", true, ""],
+    ["Text na stránce", !!s.expected_text, "pozná, když web odpovídá, ale ukazuje chybu"],
+    ["Kontrola zdraví", !!s.health_url, "aplikace sama řekne, že jí třeba nejde databáze"],
+    ["Přiřazení nákladů", !!(s.cost_repo || s.vercel_project), "bez projektu nebo repozitáře hub nemusí poznat, čí je útrata"],
+  ];
+  return el(
+    "ul",
+    { id: "siteCoverage" },
+    rows.map(([name, on, why]) => el("li", {}, el("strong", {}, name), on ? " · nastaveno" : " · chybí: " + why)),
+  );
+}
+/** Nastavení jednoho webu. */
+function showSiteRules(/** @type {any} */ s) {
   const text = el("input", {
     id: "expectedText", maxlength: "100", autocomplete: "off", value: s.expected_text ?? "", "aria-describedby": "expectedTextHint",
   });
   const slow = el("input", {
     id: "slowSeconds", type: "number", min: "1", max: "9", step: "0.1", placeholder: "5", value: s.slow_seconds ?? "", "aria-describedby": "slowSecondsHint",
   });
+  const field = (id, value, hint) => el("input", { id, autocomplete: "off", autocapitalize: "none", spellcheck: "false", value: value ?? "", "aria-describedby": hint });
+  const health = field("healthUrl", s.health_url, "healthUrlHint"),
+    repo = field("siteRepo", s.cost_repo, "siteRepoHint"),
+    project = field("vercelProject", s.vercel_project, "vercelProjectHint"),
+    healthStatus = el("p", { class: "hint", role: "status", id: "healthStatus" });
+  const find = button("Najít za mě", async () => {
+    find.disabled = true;
+    healthStatus.textContent = "Zkouším obvyklé adresy…";
+    try {
+      const { health_url: url, tried } = await api("/v1/sites/health", { url: s.url });
+      if (url) health.value = url;
+      healthStatus.textContent = url
+        ? "Našel jsem " + url + ". Začnu ji hlídat, až nastavení uložíš."
+        : "Nic jsem nenašel na " + tried.map((t) => new URL(t).pathname).join(", ") + ". Když aplikace kontrolu zdraví nemá, nech pole prázdné.";
+    } catch (err) {
+      healthStatus.textContent = err.status ? err.message : "Hledání se nepodařilo. Zkus to znovu.";
+    } finally {
+      find.disabled = false;
+    }
+  });
   const error = el("p", { class: "err", role: "alert" }),
     submit = el("button", { class: "primary" }, "Uložit");
   const form = el(
     "form",
     { class: "edit", id: "siteRules" },
+    siteCoverage(s),
     el("label", { for: "expectedText" }, "Text, který na stránce nesmí chybět"),
     text,
     el("span", { class: "hint", id: "expectedTextHint" },
@@ -1295,10 +1349,21 @@ function showSiteRules(s) {
     slow,
     el("span", { class: "hint", id: "slowSecondsHint" },
       "1 až 9 sekund, prázdné pole znamená 5. Dvě pomalé odpovědi po sobě jsou varování, po hodině přijde upozornění."),
+    el("label", { for: "healthUrl" }, "Adresa kontroly zdraví"),
+    health,
+    find,
+    healthStatus,
+    el("span", { class: "hint", id: "healthUrlHint" }, "Nepovinné. Adresa, kde aplikace vrací JSON s polem status, třeba {\"status\":\"ok\"}."),
+    el("label", { for: "siteRepo" }, "Repozitář na GitHubu"),
+    repo,
+    el("span", { class: "hint", id: "siteRepoHint" }, "Nepovinné, třeba muj-ucet/muj-web. Podle něj hub k webu přiřadí útratu za GitHub, když má zapnuté čtení nákladů."),
+    el("label", { for: "vercelProject" }, "Projekt na Vercelu"),
+    project,
+    el("span", { class: "hint", id: "vercelProjectHint" }, "Nepovinné. U webu přidaného z nabídky Vercelu je vyplněný. Podle něj hub přiřadí útratu za Vercel, když má zapnuté čtení nákladů."),
     error,
     submit,
   );
-  const mine = showPanel("Text a rychlost · " + s.name, button("Zpět na správu webů", () => showSiteList(), "link"), form);
+  const mine = showPanel("Nastavení · " + s.name, button("Zpět na správu webů", () => showSiteList(), "link"), form);
   text.focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -1306,7 +1371,7 @@ function showSiteRules(s) {
     error.textContent = "";
     const wanted = text.value.trim();
     try {
-      const { active } = await changeSites({ set: s.id, expected_text: wanted, slow_seconds: slow.value ? Number(slow.value) : null });
+      const { active } = await changeSites({ set: s.id, expected_text: wanted, slow_seconds: slow.value ? Number(slow.value) : null, health_url: health.value.trim(), cost_repo: repo.value.trim(), vercel_project: project.value.trim() });
       if (mine === requestId) panel.close();
       siteResult(s.name + ": nastavení je uložené.");
       // Beze změny textu by se ukázal výsledek staršího měření.

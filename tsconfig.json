@@ -10,5 +10,5 @@
     "types": ["@cloudflare/workers-types"]
   },
   "exclude": ["**/*.test.ts"],
-  "include": ["src", "podnety", "web/src/podnety.ts", "community", "guard", "scripts/ukazka-worker.ts"]
+  "include": ["src", "podnety", "web/src/podnety.ts", "web/src/changelog.ts", "community", "guard", "scripts/ukazka-worker.ts"]
 }

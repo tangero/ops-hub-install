@@ -37,7 +37,7 @@ function compared(now: CostPart[] | undefined, before: CostPart[] | undefined, k
   return rows;
 }
 
-type Site = { id: string; name: string; repo: string | null; url: string | null };
+type Site = { id: string; name: string; repo: string | null; url: string | null; vercel_project: string | null; cost_repo: string | null };
 /** Ke každému placenému projektu web, který hub hlídá, nebo `null`. Bez jediného známého repozitáře nejde u GitHubu říct nic. */
 function siteFinder(sites: Site[], service: string, owner?: string) {
   const key = (s: string) => s.trim().toLowerCase();
@@ -46,20 +46,23 @@ function siteFinder(sites: Site[], service: string, owner?: string) {
     if (raw && !names.has(key(raw))) names.set(key(raw), site.name);
   };
   const github = service === "github-billing";
-  if (github && !sites.some((s) => s.repo)) return;
-  for (const site of sites) {
-    const [name, login] = (site.repo ?? "").split("/").reverse();
+  if (!github) for (const site of sites) add(site.vercel_project, site);
+  if (github && !sites.some((s) => s.repo || s.cost_repo)) return;
+  // Kdo má projekt na Vercelu uvedený, u toho se podle repozitáře ani domény nehádá.
+  const guessed = github ? sites : sites.filter((s) => !s.vercel_project);
+  for (const site of guessed) for (const repo of [site.cost_repo, site.repo]) {
+    const [name, login] = (repo ?? "").split("/").reverse();
     // Stejnojmenný repozitář jiného vlastníka je jiný repozitář.
     if (!github || !login || !owner || key(login) === key(owner)) add(name, site);
   }
   if (!github) {
-    for (const site of sites) {
+    for (const site of guessed) {
       add(site.id, site);
       add(site.name, site);
       if (site.url && URL.canParse(site.url)) add(new URL(site.url).hostname.replace(/^www\./, ""), site);
     }
     // Web přidaný na stránce zná jen doménu. Projekt `blog` mívá blog.cz nebo blog.vercel.app, přesná shoda má přednost.
-    for (const site of sites) {
+    for (const site of guessed) {
       const host = site.url && URL.canParse(site.url) ? new URL(site.url).hostname.replace(/^www\./, "") : "";
       if (/^[^.]+\.(?:[^.]+|vercel\.app)$/.test(host)) add(host.split(".")[0], site);
     }
@@ -100,7 +103,7 @@ export async function costOverview(env: Env, now = new Date()) {
   const sources = billingSources(env);
   const services = ["cloudflare-billing", "vercel-billing", "github-billing"] as const;
   const { results: sites } = await env.DB.prepare(
-    "SELECT id,name,repo,url FROM projects WHERE scope='web' AND active=1 ORDER BY id",
+    "SELECT id,name,repo,url,vercel_project,cost_repo FROM projects WHERE scope='web' AND active=1 ORDER BY id",
   ).all<Site>();
   const providers = await Promise.all(
     services.map(async (service) => {

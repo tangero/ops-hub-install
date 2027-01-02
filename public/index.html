@@ -44,6 +44,13 @@
         <span class="meta" role="status" id="meta">Načítám přehled…</span>
         <button id="refresh" type="button" title="Načíst aktuální stav">Obnovit</button>
         <button id="connectAgent" type="button" hidden>Připojit AI agenta</button>
+        <button id="settings" type="button" popovertarget="settingsMenu" hidden>Nastavení</button>
+        <div id="settingsMenu" popover hidden role="group" aria-label="Nastavení">
+          <button type="button" id="openAdd">Přidat web nebo službu</button>
+          <button type="button" id="editSites">Správa webů</button>
+          <button type="button" id="editGroups">Skupiny webů</button>
+          <button type="button" id="editJobs">Pravidelné úlohy</button>
+        </div>
         <button id="access" hidden>Správa přístupu</button>
         <button id="reportBug" data-feedback="hub" type="button" aria-haspopup="dialog"
           aria-label="Nahlásit chybu nebo navrhnout funkci"
@@ -129,12 +136,6 @@
         </section>
         <section id="sites" class="view">
           <h2 class="onlyReader">Stav webů. Vyber web nebo hodnotu pro podrobnosti.</h2>
-          <div id="addSite" hidden>
-            <button type="button" class="primary" id="openAdd">Přidat web nebo službu</button>
-            <button type="button" id="editSites">Správa webů</button>
-            <button type="button" id="editGroups">Skupiny webů</button>
-            <button type="button" id="editJobs">Pravidelné úlohy</button>
-          </div>
           <p id="siteResult" role="status" hidden></p>
           <div id="matrix-wrap" tabindex="0" role="region" aria-label="Porovnání webů">
             <table id="matrix" hidden>
@@ -164,8 +165,8 @@
           <div class="heading"><h2 id="costTitle">Náklady na služby</h2></div>
           <p id="costStatus" role="status"></p>
           <div id="costRows" hidden></div>
-          <p class="muted">Odhad vychází z dosavadního tempa v kalendářním měsíci. Výši faktury mohou změnit kredity,
-            paušály, daně i jiné zúčtovací období. Rozbal účet pro podrobnosti.</p>
+          <p class="muted">Odhad vychází z posledního tempa spotřeby a z toho, co máš v ceně tarifu. Jak vznikl, uvidíš po rozbalení účtu. Výši faktury mohou změnit kredity,
+            paušály, daně i jiné zúčtovací období.</p>
         </section>
         <section id="health" class="view" hidden>
           <section id="alerts" aria-labelledby="alertsTitle" hidden>

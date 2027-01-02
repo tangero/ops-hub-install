@@ -32,6 +32,8 @@ export interface RegistryProject {
   matomo_site_id: string | null;
   expected_text: string | null;
   slow_ms: number | null;
+  vercel_project: string | null;
+  cost_repo: string | null;
   sources: RegistrySource[];
   sestaveni?: BuildEvidence[];
 }
@@ -45,6 +47,14 @@ export function slug(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 }
+
+const REPO = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+/** Jméno repozitáře bez vlastníka a jméno projektu na Vercelu. Stejná pravidla platí pro soubor i pro stránku. */
+export const nameRules = {
+  repo: { ok: (v: string) => REPO.test(v), error: "repo je jen název repozitáře bez vlastníka, například muj-web" },
+  cost_repo: { ok: (v: string) => v.split("/").length <= 2 && v.split("/").every((x) => REPO.test(x)), error: "cost_repo je repozitář pro přiřazení nákladů, například muj-ucet/muj-web" },
+  vercel_project: { ok: (v: string) => REPO.test(v), error: "vercel_project je jméno projektu na Vercelu, například muj-web" },
+};
 
 /** Očekávaný text a mez pomalé odezvy. Stejná pravidla platí pro soubor i pro formulář na stránce. */
 export function pageRules(o: {
@@ -74,7 +84,7 @@ export function parseInventory(text: string): RegistryProject[] {
   return projects;
 }
 
-const SITE_TEXT = ["name", "id", "url", "health_url", "admin_url", "repo"];
+const SITE_TEXT = ["name", "id", "url", "health_url", "admin_url", "repo", "vercel_project", "cost_repo"];
 const SITE_KEYS = [...SITE_TEXT, "gsc_property", "ga4_property", "matomo_site_id", "expected_text", "slow_seconds", "sources", "sestaveni"];
 
 function buildEvidence(input: unknown, fail: (why: string) => Error): BuildEvidence[] {
@@ -151,8 +161,7 @@ export function parseSites(text: string): RegistryProject[] {
       }
       if ((k === "ga4_property" || k === "matomo_site_id") && typeof v !== "string" && typeof v !== "number")
         throw fail(`${k} musí být číslo`);
-      if (k === "repo" && (!/^[A-Za-z0-9._-]{1,100}$/.test(v as string) || v === "." || v === ".."))
-        throw fail("repo je jen název repozitáře bez vlastníka, například muj-web");
+      if ((k === "repo" || k === "vercel_project" || k === "cost_repo") && !nameRules[k].ok(v as string)) throw fail(nameRules[k].error);
       if (k === "sources" && !Array.isArray(v)) throw fail("sources musí být seznam");
     }
     if (!e.url && !/^[^\s/:@?#]+\.[^\s/:@?#.]+$/.test(e.name)) throw fail("name není samotná doména, doplň url");
@@ -204,6 +213,8 @@ function toProjects(inv: Record<string, unknown>, file: string): RegistryProject
           "matomo_site_id",
           "expected_text",
           "slow_seconds",
+          "vercel_project",
+          "cost_repo",
           "sources",
           "monitors",
         ];
@@ -211,7 +222,7 @@ function toProjects(inv: Record<string, unknown>, file: string): RegistryProject
           throw new Error(`${file}: ${e.name}: neznámé nastavení v ops`);
         if ("sources" in ops && !Array.isArray(ops.sources))
           throw new Error(`${file}: ${e.name}: sources musí být seznam`);
-        for (const k of ["id", "url", "health_url", "admin_url", "gsc_property"])
+        for (const k of ["id", "url", "health_url", "admin_url", "gsc_property", "vercel_project", "cost_repo"])
           if (k in ops && typeof ops[k] !== "string") throw new Error(`${file}: ${e.name}: ${k} musí být text`);
       }
       const id = typeof ops?.id === "string" ? ops.id : slug(e.name);
@@ -303,6 +314,8 @@ function toProjects(inv: Record<string, unknown>, file: string): RegistryProject
         ga4_property: ga4,
         matomo_site_id: matomo,
         ...rules,
+        vercel_project: s("vercel_project"),
+        cost_repo: s("cost_repo"),
         ...(file === "weby.yml" && ops?.sestaveni ? { sestaveni: ops.sestaveni as BuildEvidence[] } : {}),
         sources,
       });
@@ -329,13 +342,13 @@ export async function syncRegistry(
     stmts.push(
       db
         .prepare(
-          `INSERT INTO projects (id, name, repo, level, tier, url, admin_url, health_url, gsc_property, ga4_property, matomo_site_id, expected_text, slow_ms, active, updated_at,ai_scope)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?,?)
+          `INSERT INTO projects (id, name, repo, level, tier, url, admin_url, health_url, gsc_property, ga4_property, matomo_site_id, expected_text, slow_ms, vercel_project, cost_repo, active, updated_at,ai_scope)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?,?)
            ON CONFLICT (id) DO UPDATE SET name = excluded.name, repo = excluded.repo, level = excluded.level,
              tier = excluded.tier, url = excluded.url, admin_url = excluded.admin_url, health_url = excluded.health_url,
              gsc_property = excluded.gsc_property, ga4_property = excluded.ga4_property,
              matomo_site_id = excluded.matomo_site_id, expected_text = excluded.expected_text,
-             slow_ms = excluded.slow_ms, active = 1,
+             slow_ms = excluded.slow_ms, vercel_project = excluded.vercel_project, cost_repo = excluded.cost_repo, active = 1,
              updated_at = excluded.updated_at,ai_scope=excluded.ai_scope`,
         )
         .bind(
@@ -352,6 +365,8 @@ export async function syncRegistry(
           p.matomo_site_id,
           p.expected_text,
           p.slow_ms,
+          p.vercel_project,
+          p.cost_repo,
           nowIso,
           scopeKey(p.url, scopes.get(p.id)),
         ),

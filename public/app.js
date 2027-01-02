@@ -17,6 +17,7 @@ const STATE = {
 const CHECK = {
   "security.alerts": "Zranitelnosti v závislostech",
   "security.triage": "Zranitelnosti k posouzení",
+  "security.waiting": "Čekáme na opravu",
   "traffic.visits": "Návštěvnost",
   "web.uptime": "Dostupnost webu",
   "hub.web.text": "Očekávaný text na stránce",
@@ -72,11 +73,14 @@ function pending(p) {
   return p?.to_review ? "review" : p?.open_advisories ? "unresolved" : "";
 }
 function displayedState(c, context) {
+  // Čekání není porucha, ale zranitelnost trvá. „V pořádku“ by klamalo.
+  if (c.check_id === WAITING) return c.value ? "review" : "unresolved";
   return c.state === "ok" && c.source === "hub-security" ? pending(context) || c.state : c.state;
 }
 function displayedValue(c, d) {
   if (c.source === "hub-security") {
     if (c.check_id === REVIEW) return d.to_review + " k posouzení";
+    if (c.check_id === WAITING) return c.value ? "Vyšlé opravy (" + c.value + ")" : "";
     if (c.state === "ok" && d.open_advisories) return "Otevřená hlášení (" + d.open_advisories + ")";
   }
   return c.value == null ? "" : c.value + (c.unit ? " " + c.unit : "");
@@ -265,6 +269,7 @@ const ago = (iso) => {
 };
 
 const REVIEW = "security.triage",
+  WAITING = "security.waiting",
   SECURITY = "bezpečnost";
 const TRAFFIC = "návštěvnost",
   BOTS = "roboti",
@@ -598,6 +603,10 @@ async function api(path, body) {
     $("#workspace").hidden = true;
     $("#access").hidden = true;
     $("#connectAgent").hidden = true;
+    $("#settings").hidden = true;
+    $("#settingsMenu").hidePopover?.();
+    // Starší Safari popover nezná a nabídku by po odhlášení nechalo na stránce.
+    $("#settingsMenu").hidden = true;
     showMailbox(false);
     if ($("#inspector").open) $("#inspector").close();
     const ended = accessVersion;
@@ -836,6 +845,7 @@ async function showDetail(id, reveal) {
         (c) =>
           (c.check_id === "guard.policy" ||
             c.check_id === "ai.roboti" ||
+            c.check_id === WAITING ||
             c.check_id.startsWith("cf.") ||
             c.check_id.startsWith("billing.") ||
             c.check_id === "gsc.search") &&
