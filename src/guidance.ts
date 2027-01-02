@@ -49,6 +49,12 @@ const generic = guide(
 const guides: Record<string, Guidance> = {
   "security.alerts": security,
   "security.triage": security,
+  "security.waiting": guide(
+    "Čekáme na opravu",
+    "Zranitelnost je známá, ale knihovna, která ji přináší, ještě nevydala opravenou verzi. Hlídač to denně kontroluje.",
+    "Dokud oprava nevyjde, nemusíš dělat nic. Jakmile vyjde, aktualizuj knihovnu a položku smaž z cekame.yml v hlídači.",
+    "Po nasazení ověř, že hlášení na GitHubu zmizelo a čekání v hubu skončilo.",
+  ),
   "web.uptime": guide(
     "Dostupnost webu",
     "Hub zkouší načíst veřejnou stránku. Chyba může návštěvníkům znemožnit přístup.",

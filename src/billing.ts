@@ -2,7 +2,7 @@ import type { Env, ReportCheck } from "./types";
 import { account, publishChecks, remoteJson, RemoteHttpError } from "./accounts";
 import { closedGithubCost, github } from "./github-billing";
 import { amount, costWrite, dayMs as msDay, month, round, validity, type Cost } from "./costs";
-import { focusCost, UnassignedCosts } from "./focus";
+import { focusCost, UnassignedCosts, type History } from "./focus";
 export { githubScope, actionsCost, githubCosts } from "./github-billing";
 
 export function billingSources(env: Env) {
@@ -163,6 +163,24 @@ async function closePrevious(env: Env, now: Date, service: Service, scope: strin
   return ` Výpis za ${m.period} se zatím nepodařilo doplnit.`;
 }
 
+/** Jen uzávěrka načtená po konci měsíce a bez vynechaných položek. */
+async function lastMonth(env: Env, now: Date, service: Service, label: string, id: string): Promise<History | undefined> {
+  const pacific = service === "vercel-billing";
+  const m = month(now, pacific),
+    before = month(new Date(m.start - 1));
+  const row = await env.DB.prepare(
+    "SELECT detail,measured_at FROM costs WHERE period=? AND service=? AND project_id=? AND currency='USD' AND projected IS NULL",
+  )
+    .bind(before.period, label, id)
+    .first<{ detail: string | null; measured_at: string }>();
+  if (!row?.detail || month(new Date(row.measured_at), pacific).start < m.start) return;
+  const detail: NonNullable<Cost["detail"]> = JSON.parse(row.detail);
+  if (detail.omitted) return;
+  const map = (parts?: { name: string; amount: number }[]) =>
+    new Map(parts?.map((p) => [p.name, p.amount]));
+  return { days: before.days, items: map(detail.items), projects: map(detail.projects) };
+}
+
 export async function runBilling(env: Env, now: Date, service: Service) {
   const target = billingSources(env)[service];
   const scope = target.scope?.trim();
@@ -176,7 +194,7 @@ export async function runBilling(env: Env, now: Date, service: Service) {
       ({ cost, actions } = await github(env, now, scope));
     } else if (service === "railway-usage") cost = await railway(env, now, scope);
     else {
-      cost = await focusCost(env, now, service, scope);
+      cost = await focusCost(env, now, service, scope, false, await lastMonth(env, now, service, label, id));
       // Zpětná sleva může snížit částku. Prázdný či kratší výpis po měření ale není takovou opravou.
       const previous = await env.DB.prepare(
         "SELECT json_extract(detail,'$.asOf') AS day FROM costs WHERE period=? AND service=? AND project_id=? AND currency='USD'",

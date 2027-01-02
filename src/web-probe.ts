@@ -170,21 +170,25 @@ export function textCheck(url: string, p: Probe, wanted: string): ReportCheck | 
   };
 }
 
+function healthBody(text: string) {
+  let body: Record<string, unknown> | null = null;
+  try {
+    const j: unknown = JSON.parse(text);
+    if (j && typeof j === "object" && !Array.isArray(j)) body = j as Record<string, unknown>;
+  } catch {
+    /* není JSON */
+  }
+  const key = typeof body?.status === "string" ? body.status.toLowerCase() : "";
+  return { body, key, declared: Object.hasOwn(HEALTH_STATES, key) ? HEALTH_STATES[key] : undefined };
+}
+
 /** Úplné čtení vyžaduje známý status. Aktivní problém v seznamu má přednost před stavem ok. */
 export function healthCheck(url: string, p: Probe): ReportCheck {
   const base = { id: "web.health", area: "zdraví", link: displayLink(url, true) };
   if ("error" in p) return { ...base, state: "fail", message: `kontrola neodpovídá: ${p.error}` };
   if (p.status < 200 || (p.status >= 300 && p.status < 400))
     return { ...base, state: "unknown", waiting: p.status >= 300, message: unexpected(p.status) };
-  let body: Record<string, unknown> | null = null;
-  try {
-    const j: unknown = JSON.parse(p.text);
-    if (j && typeof j === "object" && !Array.isArray(j)) body = j as Record<string, unknown>;
-  } catch {
-    /* není JSON */
-  }
-  const key = typeof body?.status === "string" ? body.status.toLowerCase() : "";
-  const declared = Object.hasOwn(HEALTH_STATES, key) ? HEALTH_STATES[key] : undefined;
+  const { body, key, declared } = healthBody(p.text);
   const lists = [body?.alerts, body?.issues].filter((l) => l !== undefined);
   const items = lists.flatMap((l) => (Array.isArray(l) ? l : []));
   const problems = items
@@ -234,6 +238,8 @@ export async function measureAddress(url: string, health: boolean, wanted?: stri
   const second = meter.requests - initial;
   return {
     check,
+    /** Adresa vrací kontrolu zdraví, i když aplikace právě hlásí problém. */
+    recognized: health && !("error" in p) && !!healthBody(p.text).declared,
     text: wanted && !health ? textCheck(url, p, wanted) : null,
     ms: check.state === "ok" && "ms" in p ? p.ms : null,
     summary,

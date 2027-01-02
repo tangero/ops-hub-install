@@ -1,4 +1,4 @@
-ee5d584858e17b76df3df2b48644c0295b643e11 security-watch 050d6f453512f1f2c48d622fea0db0e2375c0723
+9a19cbc798cd6aab484c82e344e2c3c481658848 security-watch 2d70863c5e81d8f13d2c762da2b6a6182dd5f1dd
 .github/workflows/ci.yml
 THIRD-PARTY.md
 LICENSE
@@ -71,6 +71,7 @@ migrations/0039_site_groups.sql
 migrations/0040_page_checks.sql
 migrations/0041_watched_jobs.sql
 migrations/0042_outage_deploy.sql
+migrations/0043_cost_links.sql
 package-lock.json
 package.json
 public/_headers

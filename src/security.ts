@@ -14,6 +14,8 @@ export const SUMMARY_PATH = "state/summary.json";
 const CHECK_ID = "security.alerts";
 /** Knihovny, u kterých musí člověk rozhodnout, zda se nás chyba týká. */
 export const REVIEW_ID = "security.triage";
+/** Opravy, na které se čeká, ze souboru `cekame.yml` v hlídači. */
+export const WAITING_ID = "security.waiting";
 /** Běží denně; rezerva na zpožděný plánovač GitHubu. */
 export const MAX_AGE_MS = 36 * 3600_000;
 
@@ -75,11 +77,33 @@ export interface SecurityCard {
   action: string;
   first_seen: string;
 }
+export interface WaitingFix {
+  package: string;
+  dependency: string;
+  /** Nejnižší opravená verze závislosti. */
+  since: string;
+  repo: string;
+  reason: string;
+  url: string;
+  /** Nejnovější vydaná verze knihovny a kopie závislosti, které přináší. Prázdné = dnes nezjištěno. */
+  latest: string;
+  copies: string[];
+  /** Dnešní čtení npm se povedlo. Jinak `ready` říká poslední ověřený výsledek. */
+  checked: boolean;
+  ready: boolean;
+  /** Aspoň jednou se výsledek podařilo ověřit. */
+  known: boolean;
+  /** Den, do kterého je nález odložený. */
+  until: string;
+  /** Ten den už nastal a oprava nevyšla, riziko je potřeba posoudit znovu. */
+  due: boolean;
+}
 export interface SecuritySummary {
   generated_at: string;
   errors: string[];
   repos: Map<string, RepoSecurity>;
   zero_wire: SecurityCard[];
+  waiting: WaitingFix[];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -153,6 +177,33 @@ function parseTriage(name: string, v: unknown): Triage | undefined {
   };
 }
 
+/** Vadný záznam nesmí shodit celé čtení bezpečnosti ani tiše zmizet, proto se vrací počet vynechaných. */
+function parseWaiting(v: unknown, generated: string): { rows: WaitingFix[]; broken: number } {
+  if (v === undefined) return { rows: [], broken: 0 };
+  if (!Array.isArray(v)) return { rows: [], broken: 1 };
+  const rows = v.filter(isObject).flatMap((w): WaitingFix[] => {
+    const ready = typeof w.hotovo === "boolean" ? w.hotovo : w.naposledy === true;
+    const until = /^\d{4}-\d\d-\d\d$/.test(text(w.znovu, 20)) ? text(w.znovu, 20) : "";
+    const row = {
+      package: text(w.balicek, 214),
+      dependency: text(w.zavislost, 214),
+      since: text(w.opraveno_od, 40),
+      repo: text(w.repo, 100),
+      reason: text(w.duvod),
+      url: text(w.url, 500),
+      latest: text(w.verze, 40),
+      copies: texts(w.kopie, 40),
+      checked: typeof w.hotovo === "boolean",
+      ready,
+      known: typeof w.hotovo === "boolean" || typeof w.naposledy === "boolean",
+      until,
+      due: !ready && !!until && until <= generated.slice(0, 10),
+    };
+    return row.package && row.dependency && row.since && row.repo ? [row] : [];
+  });
+  return { rows, broken: v.length - rows.length };
+}
+
 /** Nečitelný tvar je chyba úlohy, ne „žádné nálezy“. */
 export function parseSummary(raw: string): SecuritySummary {
   const s: unknown = JSON.parse(raw);
@@ -194,11 +245,16 @@ export function parseSummary(raw: string): SecuritySummary {
       triage: parseTriage(name, r.triage),
     });
   }
+  const waiting = parseWaiting(s.waiting, generated);
   return {
     generated_at: generated,
-    errors: list(s.errors)
-      .map((e) => text(e))
-      .filter(Boolean),
+    errors: [
+      ...list(s.errors)
+        .map((e) => text(e))
+        .filter(Boolean),
+      ...(waiting.broken ? [`Čekání na opravu: ${waiting.broken}× neplatný záznam, zkontroluj cekame.yml`] : []),
+    ],
+    waiting: waiting.rows,
     repos,
     zero_wire: list(s.zero_wire)
       .filter(isObject)
@@ -387,6 +443,56 @@ export function reviewCheck(owner: string, repo: string, t: Triage): ReportCheck
   };
 }
 
+/** Na co se čeká a co s tím. Stejný text má detail webu i ranní souhrn. */
+export const waitingTitle = (w: WaitingFix) => `${w.package} → ${w.dependency} ${w.since} nebo novější`;
+export function waitingState(w: WaitingFix): string {
+  const found = w.latest
+    ? `Nejnovější ${w.package} ${w.latest} ${w.copies.length ? `přináší ${w.dependency} ${w.copies.join(", ")}` : `už ${w.dependency} nepoužívá`}.`
+    : "";
+  const gap = w.checked
+    ? ""
+    : !w.known
+      ? "Zatím se nepodařilo ověřit, zda oprava vyšla."
+      : `Dnes to nešlo ověřit, platí poslední známý stav: ${w.ready ? "oprava vyšla" : "oprava nevyšla"}.`;
+  return [found, gap].filter(Boolean).join(" ");
+}
+export const waitingAction = (w: WaitingFix) =>
+  w.ready
+    ? `Aktualizuj ${w.package}, ověř testy a nasaď. Pak smaž položku z cekame.yml v hlídači.`
+    : w.due
+      ? "Termín posouzení uplynul. Posuď riziko znovu a v cekame.yml nastav nový termín, nebo knihovnu nahraď."
+      : "Nemusíš dělat nic, hlídač to denně kontroluje a hub dá vědět, až oprava vyjde.";
+
+/**
+ * Stav je vždy `ok`. Čekání není porucha a vyšlou opravu hlásí ranní souhrn, dokud položka ze seznamu nezmizí.
+ */
+export function waitingCheck(items: WaitingFix[]): ReportCheck {
+  const ready = items.filter((w) => w.ready);
+  const names = (rows: WaitingFix[]) => rows.map((w) => w.package).join(", ");
+  const rest = items.filter((w) => !w.ready);
+  return {
+    id: WAITING_ID,
+    area: "bezpečnost",
+    state: "ok",
+    value: ready.length,
+    unit: "vyšlých oprav",
+    message: [ready.length && `oprava vyšla: ${names(ready)}`, rest.length && `čekáme na opravu: ${names(rest)}`]
+      .filter(Boolean)
+      .join("; "),
+    details: [...ready, ...rest].map((w) => ({
+      title: waitingTitle(w),
+      lines: [
+        `Stav: ${w.ready ? "oprava vyšla" : w.due ? "čekáme na opravu, termín posouzení uplynul" : "čekáme na opravu"}`,
+        waitingState(w),
+        w.reason && `Proč: ${w.reason}`,
+        !w.ready && w.until && `Znovu posoudit: ${Number(w.until.slice(8))}. ${Number(w.until.slice(5, 7))}. ${w.until.slice(0, 4)}`,
+        `Co udělat: ${waitingAction(w)}`,
+      ].filter((l): l is string => !!l),
+      ...(w.url.startsWith("https://") ? { link: w.url } : {}),
+    })),
+  };
+}
+
 /** `previous` = dosavadní stav. Nepřečtené repo nesmí zavřít otevřený alert zprávou „zase v pořádku“. */
 export function securityCheck(
   owner: string,
@@ -462,29 +568,32 @@ export async function runSecurityConnector(env: Env, now: Date): Promise<string>
   )
     throw new Error("security-watch vrátil starší přehled");
   await env.DB.prepare(
-    "DELETE FROM checks_current WHERE check_id = ? AND project_id NOT IN (SELECT id FROM projects WHERE active=1 AND repo IS NOT NULL)",
+    "DELETE FROM checks_current WHERE check_id IN (?,?) AND project_id NOT IN (SELECT id FROM projects WHERE active=1 AND repo IS NOT NULL)",
   )
-    .bind(REVIEW_ID)
+    .bind(REVIEW_ID, WAITING_ID)
     .run();
   await Promise.all(
     results.map(async (p) => {
       if (p.scanned_repo === p.repo && p.generated_at === summary.generated_at) return;
       const r = summary.repos.get(p.repo);
+      const waiting = summary.waiting.filter((w) => w.repo === p.repo);
       // Při souběhu zopakujeme výpočet nad novým stavem. Už stažený přehled se nemění.
       for (let attempt = 0; ; attempt++) {
         const changes = await reconciliation(env.DB, p.id, p.repo, summary.generated_at, r?.index);
         if (!changes) return;
         const { before, unconfirmed } = changes;
         const indexed = before.length > 0;
-        // Souhrn bez třídění nesmí ukázat starý počet jako dnešní. Úklid patří do stejné transakce.
-        if (!r?.triage)
+        // Souhrn bez třídění nesmí ukázat starý počet jako dnešní, totéž platí pro vyřízené čekání.
+        // Úklid patří do stejné transakce.
+        const gone = [...(r?.triage ? [] : [REVIEW_ID]), ...(waiting.length ? [] : [WAITING_ID])];
+        for (const id of gone)
           before.push(
             env.DB.prepare(
               `DELETE FROM checks_current WHERE project_id=? AND check_id=?
          AND EXISTS(SELECT 1 FROM projects x WHERE x.id=checks_current.project_id AND x.repo=? AND x.active=1)
          AND NOT EXISTS(SELECT 1 FROM sources h WHERE h.project_id=checks_current.project_id
            AND h.source='hub-security' AND h.last_sample_at>?)`,
-            ).bind(p.id, REVIEW_ID, p.repo, summary.generated_at),
+            ).bind(p.id, id, p.repo, summary.generated_at),
           );
         const source = (p.generated_at || indexed) && !r?.index && r ? { ...r, index: null } : r;
         try {
@@ -497,6 +606,7 @@ export async function runSecurityConnector(env: Env, now: Date): Promise<string>
               checks: [
                 securityCheck(owner, p.repo, source, p.state, unconfirmed),
                 ...(r?.triage ? [reviewCheck(owner, p.repo, r.triage)] : []),
+                ...(waiting.length ? [waitingCheck(waiting)] : []),
               ],
             },
             now,

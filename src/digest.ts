@@ -4,7 +4,7 @@ import { monitoring } from "./health";
 import { sha256Hex } from "./auth";
 import { canEmail, esc, sendEmail, mailDetail, mailHome } from "./alerts";
 import { overview } from "./api";
-import { fetchSummary, isStale, type SecuritySummary } from "./security";
+import { fetchSummary, isStale, waitingAction, waitingState, waitingTitle, type SecuritySummary } from "./security";
 import { czDay, localTime } from "./traffic";
 import type { CheckState, Env } from "./types";
 
@@ -212,7 +212,18 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
   }
   for (const f of findings.filter((x) => x.gap_since))
     hub.push(`${esc(f.name)} · ${esc(f.title)} · ověření chybí od ${when(f.gap_since!)}`);
+  const waiting = d.security?.waiting ?? [];
+  const released = waiting.filter((w) => w.ready),
+    overdue = waiting.filter((w) => w.due),
+    pendingFix = waiting.filter((w) => !w.ready && !w.due);
+  const waitingRow = (w: (typeof waiting)[number]) =>
+    `<b>${link(w.url, waitingTitle(w))}</b> · ${esc(w.repo)}<br>${esc(waitingState(w))} ${esc(waitingAction(w))}`;
   section("K řešení", fail);
+  // Opakuje se každý den, dokud položka nezmizí ze seznamu v hlídači. Jedna přehlédnutá zpráva tak nevadí.
+  section(
+    "Vyšla oprava, na kterou čekáme",
+    released.map(waitingRow),
+  );
   section("Varování", warn);
   section("Hlídání má mezery", hub);
   const review = d.overview.projects.filter(
@@ -222,7 +233,7 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
     watch = rows("watch");
   const prepared = rows("prepared"),
     deployed = rows("deployed");
-  section("K posouzení", toReview);
+  section("K posouzení", [...toReview, ...overdue.map(waitingRow)]);
   section("Opravy k dokončení", prepared);
   section("Opravy čekající na ověření", deployed);
   section("Dřívější nálezy ke sledování", watch);
@@ -239,6 +250,9 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
           `Odloženo: ${deferred.length}, nejbližší kontrola ${czDay(localTime(new Date(deferred.map((f) => f.revisit_at!).sort()[0]), TIME_ZONE).day)}`,
         ]
       : []),
+    ...pendingFix.map(
+      (w) => `Čekáme na opravu: ${link(w.url, waitingTitle(w))} · ${esc(w.repo)}. ${esc(waitingState(w))}`,
+    ),
     ...grouped(steady).map(
       (items) =>
         `${esc(guidance(items[0].check_id).title)} beze změny: ${items.map((f) => esc(f.name)).join(", ")}. Znovu v pondělí.`,
@@ -297,8 +311,9 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
   const parts = [
     fail.length && plural(fail.length, "problém", "problémy", "problémů"),
     warn.length && `${warn.length} varování`,
+    released.length && "vyšla oprava",
     (hub.length || lines("unknown").length) && "hlídání má mezery",
-    (review.length || toReview.length) && "čeká na posouzení",
+    (review.length || toReview.length || overdue.length) && "čeká na posouzení",
     prepared.length && "opravy k dokončení",
     deployed.length && "čeká na ověření",
     watch.length && "ke sledování",
@@ -310,9 +325,9 @@ export function buildDigest(d: DigestData, now: Date, hubUrl?: string, compact =
     const counts = [
       ["Hlídané weby", websites.length], ["K řešení", fail.length], ["Varování", warn.length],
       ["Chybějící údaje a potíže s měřením", hub.length + d.checks.filter(c => c.state === "unknown").length],
-      ["Úkoly k posouzení", toReview.length], ["Weby čekající na rozpis hlášení", review.length],
-      ["Opravy k dokončení", prepared.length], ["Čeká na ověření", deployed.length],
-      ["Ke sledování", watch.length], ["Odloženo", deferred.length], ["Nové karty Zero Wire k prověření", relevant.length],
+      ["Úkoly k posouzení", toReview.length + overdue.length], ["Weby čekající na rozpis hlášení", review.length],
+      ["Vyšla oprava, na kterou čekáme", released.length], ["Opravy k dokončení", prepared.length], ["Čeká na ověření", deployed.length],
+      ["Ke sledování", watch.length], ["Odloženo", deferred.length], ["Čekáme na opravu", pendingFix.length], ["Nové karty Zero Wire k prověření", relevant.length],
       ["Změny stavů", netChanges(d.events).length], ["Mezitím skončené výpadky", transient.size],
     ] as const;
     const rows = counts.filter(([, count], i) => i===0 || count>0)

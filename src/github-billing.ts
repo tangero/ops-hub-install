@@ -10,22 +10,30 @@ export function githubScope(raw?: string) {
 }
 
 type Product = { actions: boolean; net: number; variable: number };
-type Summary = { items: Map<string, Product>; minutes: number; charges?: Charges; onlyActions?: boolean };
+type Summary = { items: Map<string, Product>; minutes: number; charges?: Charges; onlyActions?: boolean; covered?: boolean };
 
 function license(unit: string, sku: string) {
-  const key = (s: string) =>
-    s
-      .trim()
-      .toLowerCase()
-      .replace(/[\s-]+/g, "_");
   return (
     /^(?:(?:users?|seats?|licenses?)(?:_months?)?|months?)$/.test(key(unit)) ||
     /^(?:ghec_licenses|ghas_licenses|copilot_for_business|copilot_for_enterprise)$/.test(key(sku))
   );
 }
 
+/** Souhrn píše `actions_linux` a `user-months`, podrobný výpis `Actions Linux` a `UserMonths`. */
+const key = (s: string) =>
+  s
+    .trim()
+    .replace(/([a-z])([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+
+function itemName(product: string, sku: string, env?: Env) {
+  if (product.trim().toLowerCase() !== "actions") return costName(product, env);
+  return "Actions · " + costName(costName(sku, env).replace(/^actions_/i, "").replaceAll("_", " "), env);
+}
+
 /** Všechny souhrny musí patřit právě vybranému účtu a přesnému období v UTC. */
-function summary(value: unknown, scope: string, now: Date, env?: Env, day?: number, onlyActions = false): Summary {
+function summary(value: unknown, scope: string, now: Date, env?: Env, onlyActions = false): Summary {
   const { type, login } = githubScope(scope);
   const row = value as {
     user?: string;
@@ -47,11 +55,13 @@ function summary(value: unknown, scope: string, now: Date, env?: Env, day?: numb
       owner.toLowerCase() === login.toLowerCase() &&
       row?.timePeriod?.year === now.getUTCFullYear() &&
       row.timePeriod.month === now.getUTCMonth() + 1 &&
-      (row.timePeriod.day ?? undefined) === day &&
+      row.timePeriod.day == null &&
       Array.isArray(row.usageItems),
   );
   const items = new Map<string, Product>();
   let minutes = 0,
+    used = 0,
+    paid = 0,
     gross = 0,
     discount = 0,
     complete = row.usageItems.length > 0;
@@ -64,18 +74,12 @@ function summary(value: unknown, scope: string, now: Date, env?: Env, day?: numb
     validity(
       typeof i.sku === "string" && i.sku.trim() && typeof i.unitType === "string" && i.unitType.trim() && amount(net),
     );
-    const name = actions
-      ? "Actions · " +
-        costName(
-          costName(i.sku, env)
-            .replace(/^actions_/i, "")
-            .replaceAll("_", " "),
-          env,
-        )
-      : costName(i.product, env);
+    const name = itemName(i.product, i.sku, env);
     if (actions) {
       validity(amount(i.grossQuantity));
       if (i.unitType.toLowerCase() === "minutes") minutes += i.grossQuantity;
+      if (amount(i.grossAmount)) used += i.grossAmount;
+      paid += net;
     }
     const item = items.get(name) ?? { actions, net: 0, variable: 0 };
     validity(item.actions === actions);
@@ -93,7 +97,7 @@ function summary(value: unknown, scope: string, now: Date, env?: Env, day?: numb
   );
   const charges =
     complete && amount(gross) && amount(discount) ? { gross: round(gross), discount: round(discount) } : undefined;
-  return { items, minutes, charges, onlyActions };
+  return { items, minutes, charges, onlyActions, covered: used >= 0.005 && paid === 0 };
 }
 
 /** Chybná položka jiného produktu nesmí vypnout hlídání rozpočtu Actions.
@@ -102,42 +106,80 @@ function monthly(value: unknown, scope: string, now: Date, env?: Env) {
   try {
     return summary(value, scope, now, env);
   } catch {
-    return summary(value, scope, now, env, undefined, true);
+    return summary(value, scope, now, env, true);
   }
 }
 
-type Trend = { days: number; variable: Map<string, number> };
+type Pace = { drawn: number; other: number };
+/** Denní tempo za posledních sedm uzavřených dnů, i z minulého měsíce, před odečtením běhů v ceně tarifu. */
+type Trend = {
+  from: string;
+  to: string;
+  /** `drawn` čerpá částku v ceně, `other` se platí vždy (úložiště, jiné produkty). */
+  items: Map<string, Pace & { actions: boolean }>;
+  projects: Map<string, Pace>;
+  plan: number;
+  exact: boolean;
+  left: number;
+  spent: Map<string, number>;
+};
+
+const usd = (n: number) => n.toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dayLabel = (day: string) => `${Number(day.slice(8))}. ${Number(day.slice(5, 7))}.`;
+
+/** Kolik z budoucích běhů Actions se bude platit, když se nejdřív dočerpá zbytek částky v ceně. */
+function paidShare(trend: Trend, remaining: number) {
+  let coming = 0;
+  for (const item of trend.items.values()) coming += item.drawn * remaining;
+  return coming > trend.left ? (coming - trend.left) / coming : 0;
+}
 
 function prices(current: Summary, now: Date, trend?: Trend) {
   const m = month(now);
   const remaining = (m.end - now.getTime()) / dayMs;
   const elapsed = (now.getTime() - m.start) / dayMs;
+  const share = trend ? paidShare(trend, remaining) : 1;
+  // Dokud slevy kryjí všechny běhy, tempo po slevách o zbytku měsíce nic neříká. Nula by byla vymyšlená.
+  const covered = !trend && current.covered;
   let spent = 0,
     expected = 0,
     dailyTotal = 0,
     dailyActions = 0;
-  const parts = Array.from(current.items, ([name, item]) => {
-    const daily = trend ? (trend.variable.get(name) ?? 0) / trend.days : m.closed ? item.variable / elapsed : 0;
-    dailyTotal += daily;
-    const projected = m.closed ? item.net + daily * remaining : null;
+  // Tempo ukaž celé, i když ho pokryje částka v ceně a položka vlastní řádek nemá.
+  for (const { actions, drawn, other } of trend?.items.values() ?? []) {
+    dailyTotal += drawn + other;
+    if (actions) dailyActions += drawn + other;
+  }
+  const items = new Map(current.items);
+  // Co běželo minulý týden, ale v tomto měsíci ještě ne, má jen odhad.
+  for (const [name, { actions, drawn, other }] of trend?.items ?? [])
+    if (!items.has(name) && (drawn * share + other) * remaining >= 0.005) items.set(name, { actions, net: 0, variable: 0 });
+  const parts = Array.from(items, ([name, item]) => {
+    const pace = trend ? trend.items.get(name) : { drawn: 0, other: m.closed ? item.variable / elapsed : 0 };
+    const { drawn, other } = pace ?? { drawn: 0, other: 0 };
+    if (!trend) dailyTotal += other;
+    const projected = !m.closed || (covered && item.actions) ? null : item.net + (drawn * share + other) * remaining;
     if (item.actions) {
       spent += item.net;
       expected += projected ?? 0;
-      dailyActions += daily;
+      if (!trend) dailyActions += other;
     }
     return { name, amount: item.net, projected };
   });
   function basis(daily: number) {
     if (!m.closed) return "Na odhad čekáme do konce prvního dne v UTC.";
-    if (!current.items.size) return "Ve výpisu za tento měsíc zatím není vykázaná spotřeba.";
-    if (!trend) return "Denní souhrny nejsou úplné. Odhad vychází z dosavadního průměru za měsíc v UTC.";
-    const first = trend.days > 1 ? `${m.closed - trend.days + 1}.–` : "";
-    const dates = `${first}${m.closed}. ${now.getUTCMonth() + 1}.`;
-    const rate =
-      daily > 0 && daily < 0.005
-        ? "pod 0,01"
-        : daily.toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `Denní průměr spotřeby po slevách za ${dates} (UTC) je ${rate} USD. Tímto tempem dopočítáme zbývající část měsíce.`;
+    if (!current.items.size && !trend) return "Ve výpisu za tento měsíc zatím není vykázaná spotřeba.";
+    if (covered)
+      return "Běhy zatím kryje částka v ceně tarifu. Podrobný výpis se nepodařilo načíst, proto nevíme, kdy dojde, a odhad chybí. Hub to zkusí znovu při dalším denním čtení.";
+    if (!trend) return "Podrobný výpis není úplný. Odhad vychází z dosavadního průměru za měsíc v UTC.";
+    const rate = daily > 0 && daily < 0.005 ? "pod 0,01" : usd(daily);
+    const dates = trend.from === trend.to ? dayLabel(trend.to) : `${dayLabel(trend.from)} až ${dayLabel(trend.to)}`;
+    return (
+      `Spotřeba za ${dates} (UTC) byla průměrně ${rate} USD denně, bez běhů, které jsou zdarma (hlavně veřejné repozitáře). Tímto tempem dopočítáme zbytek měsíce. ` +
+      (trend.left
+        ? `Od běhů Actions odečteme ${usd(trend.left)} USD, které zbývají z ${usd(trend.plan)} USD v ceně tarifu${trend.exact ? "" : " (tarif odhadujeme podle výpisu)"}.`
+        : "Běhy Actions v ceně tarifu jsou už vyčerpané.")
+    );
   }
   const period = { period: m.period, through: m.through };
   const sum = total(parts, m.today);
@@ -151,7 +193,7 @@ function prices(current: Summary, now: Date, trend?: Trend) {
   const actions: Cost = {
     ...period,
     amount: round(spent),
-    projected: m.closed ? round(expected) : null,
+    projected: m.closed && !covered ? round(expected) : null,
     minutes: current.minutes,
     basis: "GitHub Actions. " + basis(dailyActions),
   };
@@ -168,46 +210,167 @@ export function githubCosts(value: unknown, scope: string, now: Date, env?: Env)
   return prices(monthly(value, scope, now, env), now);
 }
 
-/** Podrobný výpis má u každého řádku repozitář. Měsíční součet ani rozpočet na něm nestojí, při chybě jen chybí rozpis. */
-async function githubProjects(env: Env, now: Date, scope: string, cost: Cost, pace: "week" | "month" | null): Promise<CostPart[] | undefined> {
+type Row = { day: string; item: string; actions: boolean; minutes: boolean; larger: boolean; license: boolean; repo: string; gross: number; discount: number; net: number };
+
+async function getJson(env: Env, url: URL, signal: AbortSignal, limit: number) {
+  const r = await fetch(url.toString(), { headers: headers(env), redirect: "manual", signal });
+  if (r.status !== 200 || r.headers.has("content-range")) {
+    await r.body?.cancel();
+    throw new Error("GitHub nevrátil úplnou odpověď.");
+  }
+  const more = !!r.headers.get("link")?.includes('rel="next"');
+  const parsed = await readJson(r, limit);
+  validity("body" in parsed);
+  return { body: parsed.body as unknown, more };
+}
+
+/** Podrobný výpis má u každého řádku den a repozitář. Měsíční součet na něm nestojí, při chybě chybí jen rozpis a přesnější odhad. */
+async function usageRows(env: Env, scope: string, at: Date, signal: AbortSignal, onlyActions = false): Promise<Row[]> {
   const { type, login } = githubScope(scope);
-  const m = month(now);
+  const { period } = month(at);
+  const url = new URL(`https://api.github.com/${type === "user" ? "users" : "organizations"}/${login}/settings/billing/usage`);
+  url.searchParams.set("year", period.slice(0, 4));
+  url.searchParams.set("month", String(Number(period.slice(5))));
+  const { body, more } = await getJson(env, url, signal, 4_000_000);
+  const list = (body as { usageItems?: Record<string, unknown>[] } | null)?.usageItems;
+  validity(!more && Array.isArray(list));
+  const rows: Row[] = [];
+  for (const row of list) {
+    const { date, product, netAmount: net, grossAmount: gross, discountAmount: discount, repositoryName: repo } = row;
+    const actions = typeof product === "string" && product.trim().toLowerCase() === "actions";
+    if (onlyActions && !actions) continue;
+    const sku = key(String(row.sku));
+    validity(typeof date === "string" && date.startsWith(period) && typeof net === "number" && amount(Math.abs(net)));
+    rows.push({
+      day: date.slice(0, 10),
+      // Velikost běžného stroje („macOS 3-core“) měsíční souhrn v názvu nemá.
+      item: itemName(String(product), sku.replace(/^(actions_macos)_3_core$/, "$1"), env),
+      actions,
+      minutes: key(String(row.unitType)) === "minutes",
+      // Větší stroje se platí i ve veřejných repozitářích a čerpají stejnou částku v ceně.
+      larger: !/^(?:actions_)?macos_4_core$/.test(sku) && /_(?:[4-9]|\d{2,})_core|gpu|large|advanced|_x?l$/.test(sku),
+      license: license(String(row.unitType), sku),
+      repo: typeof repo === "string" ? repo.trim() : "",
+      gross: amount(gross) ? gross : Math.max(0, net),
+      discount: amount(discount) ? discount : 0,
+      net,
+    });
+  }
+  return rows;
+}
+
+const repoKey = (repo: string) => repo.split("/").pop()!.toLowerCase();
+
+/** Běhy veřejných repozitářů jsou zdarma a částku v ceně tarifu neubírají. */
+async function publicRepos(env: Env, scope: string, signal: AbortSignal) {
+  const { type, login } = githubScope(scope);
+  const names = new Set<string>();
+  for (let page = 1; page <= 10; page++) {
+    const url = new URL(`https://api.github.com/${type === "user" ? "users" : "orgs"}/${login}/repos`);
+    url.searchParams.set("type", type === "user" ? "owner" : "public");
+    url.searchParams.set("per_page", "100");
+    url.searchParams.set("page", String(page));
+    const { body, more } = await getJson(env, url, signal, 2_000_000);
+    validity(Array.isArray(body));
+    for (const repo of body as { name?: unknown; private?: unknown }[])
+      if (typeof repo?.name === "string" && repo.private === false) names.add(repo.name.toLowerCase());
+    if (!more) return names;
+  }
+  throw new Error("Příliš mnoho repozitářů.");
+}
+
+/** Měsíční částka za běhy Actions v ceně tarifu v USD (docs.github.com/en/billing/concepts/product-billing/github-actions). */
+const PLANS: Record<string, number> = { free: 12, pro: 18, team: 18, enterprise: 300 };
+
+/** Tarif vidí jen klíč s příslušným právem, bez něj odpověď pole `plan` nemá. */
+async function planAllowance(env: Env, scope: string, signal: AbortSignal) {
+  const { type, login } = githubScope(scope);
   try {
-    const url = new URL(`https://api.github.com/${type === "user" ? "users" : "organizations"}/${login}/settings/billing/usage`);
-    url.searchParams.set("year", m.period.slice(0, 4));
-    url.searchParams.set("month", String(Number(m.period.slice(5))));
-    const r = await fetch(url.toString(), { headers: headers(env), redirect: "manual", signal: AbortSignal.timeout(15000) });
-    if (r.status !== 200 || r.headers.has("content-range") || r.headers.get("link")?.includes('rel="next"')) {
-      await r.body?.cancel();
-      return;
-    }
-    const parsed = await readJson(r, 4_000_000);
-    validity("body" in parsed);
-    const rows = (parsed.body as { usageItems?: Record<string, unknown>[] } | null)?.usageItems;
-    validity(Array.isArray(rows));
-    // Stejné tempo jako u součtu účtu, jinak by si odhady odporovaly: poslední týden, při jeho výpadku průměr měsíce.
-    const week = pace === "week",
-      days = week ? Math.min(7, m.closed) : (now.getTime() - m.start) / dayMs,
-      recent = week ? new Date(Date.parse(m.today) - days * dayMs).toISOString().slice(0, 10) : "",
-      remaining = (m.end - now.getTime()) / dayMs;
-    const parts = new Map<string, CostPart>();
-    for (const row of rows) {
-      const { date, netAmount: net, repositoryName: repo, unitType, sku } = row;
-      validity(typeof date === "string" && date.startsWith(m.period) && typeof net === "number" && amount(Math.abs(net)));
-      const name = typeof repo === "string" && repo.trim() ? costName(repo, env) : NO_REPO;
-      const part = parts.get(name) ?? { name, amount: 0, projected: !pace || !m.closed ? null : 0 };
-      part.amount += net;
-      if (part.projected !== null) {
-        const day = date.slice(0, 10);
-        part.projected += net;
-        if (day >= recent && (!week || day < m.today) && !license(String(unitType), String(sku))) part.projected += (net / days) * remaining;
-      }
-      parts.set(name, part);
-    }
-    return projectParts([...parts.values()], cost);
+    const { body } = await getJson(env, new URL(`https://api.github.com/${type === "user" ? "users" : "orgs"}/${login}`), signal, 200_000);
+    const name = (body as { plan?: { name?: unknown } } | null)?.plan?.name;
+    return typeof name === "string" ? PLANS[name.toLowerCase()] : undefined;
   } catch {
     return;
   }
+}
+
+/** Kolik z částky v ceně se v měsíci vyčerpalo a od kterého dne se platí. */
+function allowanceUse(rows: Row[], open: Set<string>) {
+  const own = (r: Row) => r.actions && r.minutes && (r.larger || r.net > 1e-9 || !open.has(repoKey(r.repo)));
+  const paidFrom = rows.reduce((first, r) => (own(r) && r.net > 1e-9 && r.day < first ? r.day : first), "9999");
+  // Po vyčerpání zůstávají zdarma třeba běhy Dependabota, ty z částky neubírají.
+  const used = rows.reduce((sum, r) => sum + (own(r) && r.day <= paidFrom ? r.discount : 0), 0);
+  /** Cena řádku, jako by v tarifu žádné běhy nebyly. */
+  const value = (r: Row) => (r.license ? 0 : own(r) && r.day <= paidFrom ? r.gross : Math.max(0, r.net));
+  return { used, exhausted: paidFrom !== "9999", value, own };
+}
+
+async function trendOf(env: Env, now: Date, scope: string, rows: Row[], onlyActions?: boolean): Promise<Trend> {
+  const m = month(now);
+  const signal = AbortSignal.timeout(15000);
+  validity(m.closed);
+  const [open, known] = await Promise.all([publicRepos(env, scope, signal), planAllowance(env, scope, signal)]);
+  const before = m.closed < 7 || !known ? await usageRows(env, scope, new Date(m.start - 1), signal, onlyActions).catch(() => []) : [];
+  const use = allowanceUse(rows, open),
+    last = allowanceUse(before, open);
+  // Vyčerpaná částka z minulého měsíce tarif prozradí. Jinak platí nejnižší, do kterého se spotřeba vešla.
+  const seen = Math.max(use.used, last.used);
+  const tiers = [12, 18, 300];
+  const plan =
+    known ??
+    (last.exhausted || use.exhausted
+      ? tiers.reduce((a, b) => (Math.abs(b - seen) < Math.abs(a - seen) ? b : a))
+      : (tiers.find((t) => seen <= t) ?? 300));
+  const days = before.length ? 7 : Math.min(7, m.closed);
+  const day = (back: number) => new Date(Date.parse(m.today) - back * dayMs).toISOString().slice(0, 10);
+  const from = day(days);
+  const items: Trend["items"] = new Map(),
+    projects: Trend["projects"] = new Map(),
+    spent: Trend["spent"] = new Map();
+  for (const [list, { value, own }] of [[before, last], [rows, use]] as const)
+    for (const r of list) {
+      const repo = r.repo ? costName(r.repo, env) : NO_REPO;
+      if (list === rows) spent.set(repo, (spent.get(repo) ?? 0) + r.net);
+      if (r.day < from || r.day >= m.today) continue;
+      const daily = value(r) / days;
+      const item = items.get(r.item) ?? { actions: r.actions, drawn: 0, other: 0 };
+      const kind = own(r) ? "drawn" : "other";
+      item[kind] += daily;
+      items.set(r.item, item);
+      const project = projects.get(repo) ?? { drawn: 0, other: 0 };
+      project[kind] += daily;
+      projects.set(repo, project);
+    }
+  return { from, to: day(1), items, projects, spent, plan, exact: !!known, left: use.exhausted ? 0 : Math.max(0, plan - use.used) };
+}
+
+/** Stejné tempo i odečet jako u součtu účtu, jinak by si odhady odporovaly. */
+function trendProjects(trend: Trend, now: Date, cost: Cost) {
+  const remaining = (month(now).end - now.getTime()) / dayMs;
+  const share = paidShare(trend, remaining);
+  return projectParts(
+    [...new Set([...trend.spent.keys(), ...trend.projects.keys()])].map((name) => {
+      const amount = trend.spent.get(name) ?? 0,
+        pace = trend.projects.get(name);
+      return { name, amount, projected: amount + ((pace?.drawn ?? 0) * share + (pace?.other ?? 0)) * remaining };
+    }),
+    cost,
+  );
+}
+
+/** Bez tempa platí průměr od začátku měsíce, u uzavřeného měsíce se neodhaduje. */
+function plainProjects(rows: Row[], env: Env, now: Date, cost: Cost) {
+  const m = month(now),
+    grow = (m.end - now.getTime()) / (now.getTime() - m.start);
+  const parts = new Map<string, CostPart>();
+  for (const r of rows) {
+    const name = r.repo ? costName(r.repo, env) : NO_REPO;
+    const part = parts.get(name) ?? { name, amount: 0, projected: cost.projected === null ? null : 0 };
+    part.amount += r.net;
+    if (part.projected !== null) part.projected += r.net * (r.license ? 1 : 1 + grow);
+    parts.set(name, part);
+  }
+  return projectParts([...parts.values()], cost);
 }
 
 const headers = (env: Env) => ({
@@ -217,7 +380,6 @@ const headers = (env: Env) => ({
   "X-GitHub-Api-Version": "2026-03-10",
 });
 
-/** Dotaz na den vrací stejné SKU jako měsíc. */
 function githubReader(env: Env, now: Date, scope: string, historical = false) {
   const { type, login } = githubScope(scope);
   const endpoint = new URL(
@@ -225,10 +387,8 @@ function githubReader(env: Env, now: Date, scope: string, historical = false) {
   );
   endpoint.searchParams.set("year", String(now.getUTCFullYear()));
   endpoint.searchParams.set("month", String(now.getUTCMonth() + 1));
-  return async function read(signal: AbortSignal, day?: number, onlyActions = false) {
-    const url = new URL(endpoint);
-    if (day != null) url.searchParams.set("day", String(day));
-    const r = await fetch(url.toString(), {
+  return async function read(signal: AbortSignal) {
+    const r = await fetch(endpoint.toString(), {
       headers: headers(env),
       redirect: "manual",
       signal,
@@ -239,15 +399,14 @@ function githubReader(env: Env, now: Date, scope: string, historical = false) {
     }
     const parsed = await readJson(r, 800000);
     validity("body" in parsed);
-    const data =
-      day == null ? monthly(parsed.body, scope, now, env) : summary(parsed.body, scope, now, env, day, onlyActions);
-    if (day == null && !historical)
+    const data = monthly(parsed.body, scope, now, env);
+    if (!historical)
       await credential(env.DB, "github-billing", now, r.headers.get("github-authentication-token-expiration"));
     return data;
   };
 }
 
-/** Jediný měsíční dotaz, bez přepočtu aktuálního rozpočtu, platnosti klíče a denních odhadů. */
+/** Jediný měsíční dotaz, bez přepočtu aktuálního rozpočtu, platnosti klíče a odhadů. */
 export async function closedGithubCost(env: Env, now: Date, scope: string): Promise<Cost | null> {
   const end = new Date(month(now).start - 1);
   const read = githubReader(env, end, scope, true);
@@ -264,39 +423,25 @@ export async function closedGithubCost(env: Env, now: Date, scope: string): Prom
     detail: { ...sum.detail, charges: data.charges },
     basis: "GitHub za uzavřený měsíc v UTC po odečtení slev.",
   };
-  cost.detail!.projects = await githubProjects(env, end, scope, cost, null);
+  try {
+    cost.detail!.projects = plainProjects(await usageRows(env, scope, end, AbortSignal.timeout(15000)), env, end, cost);
+  } catch {
+    // Rozpis je jen doplněk, uzávěrka platí i bez něj.
+  }
   return cost;
 }
 
 export async function github(env: Env, now: Date, scope: string) {
-  const { pace, ...result } = await githubPrices(env, now, scope);
-  // Ověřená nula nemá co dělit, minulý měsíc se k ní ale srovnat dá.
-  if (result.cost?.detail) result.cost.detail.projects = result.cost.amount > 0 ? await githubProjects(env, now, scope, result.cost, pace) : [];
-  return result;
-}
-
-async function githubPrices(env: Env, now: Date, scope: string) {
-  const read = githubReader(env, now, scope);
-  const current = await read(AbortSignal.timeout(15000));
+  const current = await githubReader(env, now, scope)(AbortSignal.timeout(15000));
   const { closed } = month(now);
-  if (!closed || !current.items.size) return { ...prices(current, now), pace: "month" as const };
-  const days = Math.min(7, closed);
-  const variable = new Map<string, number>();
-  // Společný časový limit pro všechny dny. Chyba ukončí čtení, měsíční částka zůstává platná.
-  try {
-    const signal = AbortSignal.timeout(15000);
-    for (let day = closed; day > closed - days; day--) {
-      const daily = await read(signal, day, current.onlyActions);
-      // I prázdný souhrn s ověřeným účtem a přesným datem je den s nulovou útratou.
-      for (const [name, item] of daily.items) {
-        const monthly = current.items.get(name);
-        const sum = (variable.get(name) ?? 0) + item.variable;
-        validity(monthly && monthly.actions === item.actions && sum <= monthly.variable + 1e-6);
-        variable.set(name, sum);
-      }
-    }
-  } catch {
-    return { ...prices(current, now), pace: "month" as const };
-  }
-  return { ...prices(current, now, { days, variable }), pace: "week" as const };
+  const empty = !current.items.size;
+  // Ověřená nula nemá co dělit. Začátkem měsíce ale o tempu vypovídá i minulý týden, po týdnu klidu platí nula.
+  const rows = empty ? [] : await usageRows(env, scope, now, AbortSignal.timeout(15000), current.onlyActions).catch(() => undefined);
+  const known = empty ? closed > 0 && closed < 7 : closed > 0 && !!rows?.length;
+  let trend = known ? await trendOf(env, now, scope, rows!, current.onlyActions).catch(() => undefined) : undefined;
+  if (empty && !trend?.items.size) trend = undefined;
+  const result = prices(current, now, trend);
+  if (rows && result.cost?.detail)
+    result.cost.detail.projects = trend ? trendProjects(trend, now, result.cost) : plainProjects(rows, env, now, result.cost);
+  return result;
 }

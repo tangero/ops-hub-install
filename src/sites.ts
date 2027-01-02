@@ -1,4 +1,4 @@
-import { pageRules, parseStoredSites, type RegistryProject } from "./registry";
+import { nameRules, pageRules, parseStoredSites, type RegistryProject } from "./registry";
 import { safeError } from "./redact";
 import type { Env } from "./types";
 
@@ -20,10 +20,13 @@ const pausedWebs = (list: Entry[]) => parseStoredSites(JSON.stringify({ weby: li
 export async function siteList(db: D1Database, admin = false) {
   const row = await read(db);
   // Přes parseStoredSites, aby id odpovídala i u položek zapsaných bez něj.
-  // Očekávaný text a mez odezvy jen pro správce, který je může změnit.
-  const rules = ({ expected_text, slow_ms }: RegistryProject) => ({
+  // Nastavení webu jen pro správce, který ho může změnit.
+  const rules = ({ expected_text, slow_ms, cost_repo, vercel_project, health_url }: RegistryProject) => ({
     ...(admin && expected_text ? { expected_text } : {}),
     ...(admin && slow_ms ? { slow_seconds: slow_ms / 1000 } : {}),
+    ...(admin && cost_repo ? { cost_repo } : {}),
+    ...(admin && vercel_project ? { vercel_project } : {}),
+    ...(admin && health_url ? { health_url } : {}),
   });
   const items = row ? parseStoredSites(row.body).map((p) => ({ id: p.id, name: p.name, url: p.url, ...rules(p) })) : [];
   const paused = row && admin ? pausedWebs(entries(row.body).paused ?? []).map(({ id, name }) => ({ id, name })) : [];
@@ -96,6 +99,34 @@ export function siteFromInput(input: unknown): Result<{ site: Entry }> {
   return { site: { id, name: url.hostname + path, url: url.origin + url.pathname } };
 }
 
+const DETAILS = ["cost_repo", "vercel_project", "health_url"] as const;
+/** Podrobnosti webu z formuláře nebo nabídky. Prázdná hodnota údaj smaže, chybějící ho nechá být. */
+function siteDetails(o: Record<string, unknown>): Result<{ set: Record<string, string>; clear: string[] }> {
+  const set: Record<string, string> = {},
+    clear: string[] = [];
+  for (const key of DETAILS) {
+    const value = o[key];
+    if (value === undefined) continue;
+    const text = typeof value === "string" ? value.trim() : value;
+    if (text === null || text === "") {
+      clear.push(key);
+      continue;
+    }
+    if (typeof text !== "string") return { error: "Podrobnosti webu musí být text.", status: 400 };
+    if (key === "health_url") {
+      const made = siteFromInput(text);
+      if ("error" in made) return { error: "Adresa kontroly zdraví: " + made.error, status: 400 };
+      set.health_url = made.site.url!;
+    } else if (nameRules[key].ok(text)) set[key] = text;
+    else
+      return {
+        error: key === "cost_repo" ? "Repozitář zadej jako vlastník/jméno, například muj-ucet/muj-web." : "Projekt na Vercelu zadej jménem, například muj-web.",
+        status: 400,
+      };
+  }
+  return { set, clear };
+}
+
 export const address = (url: string | null | undefined) =>
   url ? new URL(url).host.replace(/^www\./, "") + new URL(url).pathname.replace(/\/+$/, "") : "";
 
@@ -158,9 +189,13 @@ export async function changeSites(db: D1Database, body: unknown, now: Date, hasF
     const sites: Entry[] = [],
       wrong: string[] = [];
     for (const input of inputs) {
-      const made = siteFromInput(input);
+      // Nabídka z Vercelu posílá k adrese i projekt a repozitář.
+      const item = input && typeof input === "object" ? (input as Record<string, unknown>) : { url: input };
+      const site = siteFromInput(item.url),
+        extra = siteDetails(item);
+      const made = "error" in site ? site : "error" in extra ? extra : { site: { ...site.site, ...extra.set } };
       if (!("error" in made)) sites.push(made.site);
-      else if (many) wrong.push(`${String(input).slice(0, 80)}: ${made.error}`);
+      else if (many) wrong.push(`${String(item.url).slice(0, 80)}: ${made.error}`);
       else return made;
     }
     // Neuloží se nic, aby správce opravil seznam a poslal ho celý znovu.
@@ -209,13 +244,20 @@ export async function changeSites(db: D1Database, body: unknown, now: Date, hasF
   } else if (b.set !== undefined) {
     const index = known.findIndex((p) => p.id === b.set);
     if (index < 0) return { error: "Tento web v seznamu není.", status: 404 };
-    const rules = pageRules({ expected_text: b.expected_text === "" ? null : b.expected_text, slow_seconds: b.slow_seconds });
+    const rules = pageRules({
+      // Co změna neuvádí, zůstává.
+      expected_text: b.expected_text === undefined ? list[index].expected_text : b.expected_text === "" ? null : b.expected_text,
+      slow_seconds: b.slow_seconds === undefined ? list[index].slow_seconds : b.slow_seconds,
+    });
     if ("error" in rules) return { error: rules.error, status: 400 };
+    const extra = siteDetails(b);
+    if ("error" in extra) return extra;
     const { expected_text: _, slow_seconds: __, ...rest } = list[index];
     id = known[index].id;
     // Adresa ani id se nemění, web proto zůstává tentýž a historie pokračuje.
     const site = {
-      ...rest,
+      ...Object.fromEntries(Object.entries(rest).filter(([k]) => !extra.clear.includes(k))),
+      ...extra.set,
       ...(rules.expected_text ? { expected_text: rules.expected_text } : {}),
       ...(rules.slow_ms ? { slow_seconds: rules.slow_ms / 1000 } : {}),
     };

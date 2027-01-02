@@ -175,6 +175,50 @@ it("vlastníkův hub najde weby z Cloudflare i Vercelu a hlídané vynechá", as
     .toEqual([["/v10/projects", "team_1", "Bearer hodinovy"], ["/v10/projects", "team_1", "Bearer hodinovy"]]);
   expect(JSON.stringify(body)).not.toContain("tajemstvi");
 });
+it("web z nabídky Vercelu si uloží projekt i repozitář a jdou změnit ve všech hubech", async () => {
+  await cron(undefined);
+  Object.assign(env, integration);
+  vercel = (u) => u.pathname === "/v2/oauth/access_token" ? Response.json({ access_token: "hodinovy", team_id: "team_1" })
+    : Response.json({ projects: [
+        { ...project("moje-skoly", ["skoly.cz"]), link: { type: "github", org: "ja", repo: "skoly-web" } },
+        { ...project("jinde", ["jinde.cz"]), link: { type: "gitlab", repo: "nas" } },
+      ] });
+  const { items } = (await call(undefined, "/v1/sites/find", {})).body;
+  expect(items).toMatchObject([{ name: "jinde.cz", vercel_project: "jinde" }, { name: "skoly.cz", vercel_project: "moje-skoly", cost_repo: "ja/skoly-web" }]);
+  expect(items[0]).not.toHaveProperty("cost_repo");
+  const { url, vercel_project, cost_repo } = items[1];
+  const saved = await call(undefined, "/v1/sites", { revision: 0, add: [{ url, vercel_project, cost_repo }, "dalsi.cz"] });
+  expect(saved.body.sites.items).toMatchObject([{ id: "skoly.cz", cost_repo: "ja/skoly-web", vercel_project: "moje-skoly" }, { id: "dalsi.cz" }]);
+  const row = () => env.DB.prepare("SELECT repo,cost_repo,vercel_project,health_url,expected_text,slow_ms FROM projects WHERE id='skoly.cz'").first();
+  expect(await row()).toMatchObject({ cost_repo: "ja/skoly-web", vercel_project: "moje-skoly", health_url: null });
+  // Pole repo by zapnulo hlídání zranitelností u repozitáře, který hlídač nezná.
+  expect(await row()).toMatchObject({ repo: null });
+  // Starší otevřená stránka podrobnosti neposílá, nesmí je tedy smazat. Prázdná hodnota je smaže.
+  await call(undefined, "/v1/sites", { revision: 1, set: "skoly.cz", slow_seconds: 3, expected_text: "Školy" });
+  expect(await row()).toMatchObject({ cost_repo: "ja/skoly-web" });
+  await call(undefined, "/v1/sites", { revision: 2, set: "skoly.cz", cost_repo: "", health_url: "https://skoly.cz/health" });
+  expect(await row()).toMatchObject({ cost_repo: null, vercel_project: "moje-skoly", health_url: "https://skoly.cz/health", expected_text: "Školy", slow_ms: 3000 });
+  for (const bad of [{ cost_repo: "a/ja/web" }, { vercel_project: "a b" }, { health_url: "http://skoly.cz/health" }, { cost_repo: 5 }])
+    expect((await call(undefined, "/v1/sites", { revision: 3, set: "skoly.cz", ...bad })).status).toBe(400);
+  // Pauza a návrat zachová stejný web i s podrobnostmi.
+  await call(undefined, "/v1/sites", { revision: 3, remove: "skoly.cz" });
+  expect((await call(undefined, "/v1/sites", { revision: 4, resume: "skoly.cz" })).body).toMatchObject({ id: "skoly.cz", active: true });
+  expect(await row()).toMatchObject({ vercel_project: "moje-skoly" });
+});
+it("kontrolu zdraví najde jen podle známého stavu, ne podle stránky na každé adrese", async () => {
+  const answer = (health: (path: string) => Response) => vi.stubGlobal("fetch", vi.fn(async (u: string | URL) => health(new URL(String(u)).pathname)));
+  const page = () => new Response("<h1>Web</h1>");
+  answer((path) => (path === "/api/health" ? Response.json({ status: "healthy" }) : page()));
+  expect((await call(null, "/v1/sites/health", { url: "https://a.cz/" })).body.health_url).toBe("https://a.cz/api/health");
+  // Právě nemocná aplikace kontrolu zdraví má, stránka s chybou ne.
+  answer((path) => (path === "/health" ? Response.json({ status: "down" }, { status: 503 }) : page()));
+  expect((await call(null, "/v1/sites/health", { url: "https://a.cz/" })).body.health_url).toBe("https://a.cz/health");
+  answer(page);
+  expect((await call(null, "/v1/sites/health", { url: "https://a.cz/" })).body).toEqual({
+    health_url: null, tried: ["https://a.cz/health", "https://a.cz/api/health", "https://a.cz/healthz"],
+  });
+  expect((await call(null, "/v1/sites/health", { url: "http://a.cz" })).status).toBe(400);
+});
 it("stačí samotný Vercel, i starší integrace na náklady", async () => {
   Object.assign(env, { VERCEL_BILLING_TOKEN: "trvaly", VERCEL_BILLING_TEAM: "team_2" });
   vercel = () => Response.json([project("b", ["b.cz"])]);

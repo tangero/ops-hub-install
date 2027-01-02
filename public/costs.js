@@ -170,7 +170,7 @@ function costRow(entry, summary) {
           new Date(entry.measuredAt).toLocaleString("cs-CZ", { dateStyle: "short", timeStyle: "short" }) +
           " · konec měsíce " +
           costDate(entry.through) +
-          (entry.projected == null && !warning ? " · na odhad potřebujeme aspoň jeden den dat." : ""),
+          (entry.projected == null && !warning && entry.name !== "GitHub" ? " · na odhad potřebujeme aspoň jeden den dat." : ""),
       ),
     );
   } else if (entry.state === "waiting") {
@@ -239,7 +239,7 @@ function costStrip(providers) {
     const amount = (p.model ? "≈ " : "") + costValue(p.amount);
     const forecast = costValue(p.projected);
     const description = known
-      ? `${amount} USD k ${costDate(p.asOf || p.measuredAt)}. ${limited ? costStates[p.state] + "." : ""}` +
+      ? `${amount} USD k ${costDate(p.asOf || p.measuredAt)}${limited ? " " + costStates[p.state] + "." : ""}` +
         (p.projected == null ? " Odhad chybí." : ` Odhad na celý měsíc ${forecast} USD.`)
       : costStates[p.state];
     const label = p.name + " · " + p.period + ". " + description + " Otevřít rozpis.";

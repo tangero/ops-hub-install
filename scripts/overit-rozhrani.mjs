@@ -1020,12 +1020,18 @@ try {
       await refresh();
     }
     const reader = await enter(read, "Jen čtení");
-    assert.equal(await reader.locator("#editGroups").isVisible(), false);
+    assert.equal(await reader.locator("#settings").isVisible(), false);
+    assert.equal(await reader.locator("#settingsMenu").evaluate((n) => n.hidden), true);
     assert.equal(await reader.locator("#matrix tr.member").count(), 3);
     await reader.close();
     // Správa: přejmenování, vyjmutí, návrat k doméně a vlastní skupina.
+    await page.click('[data-view="health"]');
+    await page.click("#settings");
     assert.equal(await page.locator("#openAdd").isVisible(), true);
+    await shot("nastaveni");
     await page.click("#editGroups");
+    // Výsledek se vypisuje u přehledu webů.
+    assert.equal(await page.locator("#sites").isVisible(), true);
     await shot("sprava");
     await page.getByRole("button", { name: "Přejmenovat example.com" }).click();
     await page.fill("#groupName", "Moje <b>dílna</b>");
@@ -1076,7 +1082,7 @@ try {
     // Další šířka začne ve stejném stavu.
     for (const id of ["g2", "g4"]) await page.evaluate((auto) => api("/v1/groups", { auto }), id);
     await page.click("#close");
-    assert.equal(await page.evaluate(() => document.activeElement.id), "editGroups");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "settings");
     await refresh();
     await ctx.close();
   }

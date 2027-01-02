@@ -4,7 +4,7 @@ import { summary } from "./summary-fixture";
 import { handleScheduled } from "../src/index";
 import { netChanges } from "../src/digest";
 import { pendingNotifications } from "../src/alerts";
-import { parseSummary, reviewDetail, runSecurityConnector, securityDetail } from "../src/security";
+import { parseSummary, reviewDetail, runSecurityConnector, securityDetail, waitingState } from "../src/security";
 import { overview, projectDetail } from "../src/api";
 import { parseInventory, syncRegistry } from "../src/registry";
 import type { Env } from "../src/types";
@@ -297,6 +297,73 @@ describe("třídění zranitelností", () => {
   });
 });
 
+const fix = (over: Record<string, unknown> = {}) => ({
+  balicek: "cheerio", zavislost: "domutils", opraveno_od: "4.1.0", repo: "web-a", url: "https://github.com/o/web-a/security/dependabot/1",
+  duvod: "CVE-1, rozhodnutí v docs", verze: "1.2.0", kopie: ["3.2.2"], hotovo: false, naposledy: false, znovu: "2027-01-30", ...over,
+});
+const withWaiting = (min: number, waiting: unknown, over = {}) =>
+  summary({
+    generated_at: at(min).toISOString(),
+    repos: { "web-a": repo(0, 0), "web-b": repo(0, 0), "web-c": repo(0, 0) },
+    ...(waiting === undefined ? {} : { waiting }),
+    ...over,
+  });
+
+describe("čekání na opravu", () => {
+  const shown = async (id: string, min: number) =>
+    (await projectDetail(env.DB, id, at(min)))!.checks.find((c) => c.check_id === "security.waiting");
+
+  it("detail webu řekne, na co se čeká; po vydání opravy co udělat; po smazání položky zmizí", async () => {
+    await withRegistry();
+    file = withWaiting(0, [fix()]);
+    await runSecurityConnector(env, at(0));
+    expect(await shown("a", 0)).toMatchObject({
+      state: "ok",
+      message: "čekáme na opravu: cheerio",
+      details: [{
+        title: "cheerio → domutils 4.1.0 nebo novější",
+        link: "https://github.com/o/web-a/security/dependabot/1",
+        lines: [
+          "Stav: čekáme na opravu",
+          "Nejnovější cheerio 1.2.0 přináší domutils 3.2.2.",
+          "Proč: CVE-1, rozhodnutí v docs",
+          "Znovu posoudit: 30. 1. 2027",
+          "Co udělat: Nemusíš dělat nic, hlídač to denně kontroluje a hub dá vědět, až oprava vyjde.",
+        ],
+      }],
+    });
+    expect(await shown("b", 0)).toBeUndefined();
+
+    file = withWaiting(10, [fix({ verze: "1.3.0", kopie: ["4.1.2"], hotovo: true })]);
+    await runSecurityConnector(env, at(10));
+    const ready = await shown("a", 10);
+    expect(ready).toMatchObject({ state: "ok", value: 1, message: "oprava vyšla: cheerio" });
+    expect(ready!.details[0].lines.at(-1)).toContain("Aktualizuj cheerio");
+
+    // Starší hlídač ani hlídač bez seznamu pole neposílá, staré čekání nesmí zůstat.
+    file = withWaiting(20, undefined);
+    await runSecurityConnector(env, at(20));
+    expect(await shown("a", 20)).toBeUndefined();
+  });
+  it("výpadek npm nemění poslední ověřený výsledek a přizná se", async () => {
+    const unknown = { verze: null, kopie: [], hotovo: null };
+    const [no, yes] = parseSummary(JSON.stringify(withWaiting(0, [fix(unknown), fix({ ...unknown, naposledy: true })]))).waiting;
+    expect([no.ready, yes.ready]).toEqual([false, true]);
+    expect(waitingState(no)).toBe("Dnes to nešlo ověřit, platí poslední známý stav: oprava nevyšla.");
+    expect(waitingState(yes)).toContain("oprava vyšla");
+    // Nová položka, kterou se ještě nikdy nepodařilo ověřit, nesmí tvrdit, že oprava nevyšla.
+    const [never] = parseSummary(JSON.stringify(withWaiting(0, [fix({ ...unknown, naposledy: null })]))).waiting;
+    expect(waitingState(never)).toBe("Zatím se nepodařilo ověřit, zda oprava vyšla.");
+  });
+  it("vadný záznam se ohlásí, platné zůstanou a bezpečnost se načte", () => {
+    const s = parseSummary(JSON.stringify(withWaiting(0, [fix(), null, { balicek: "x" }])));
+    expect(s.waiting.length).toBe(1);
+    expect(s.errors).toEqual(["Čekání na opravu: 2× neplatný záznam, zkontroluj cekame.yml"]);
+    expect(parseSummary(JSON.stringify(withWaiting(0, "x"))).errors.length).toBe(1);
+    expect(parseSummary(JSON.stringify(withWaiting(0, undefined)))).toMatchObject({ waiting: [], errors: [] });
+  });
+});
+
 describe("denní souhrn", () => {
   const digests = () => mails.filter((m) => /^ops-hub \d/.test(m.subject));
   beforeEach(() =>
@@ -331,6 +398,41 @@ describe("denní souhrn", () => {
     expect(digests()[0].html).toContain("<b>a.cz</b> · security.alerts: problém → v pořádku");
     await handleScheduled(env, at(75 + 24 * 60));
     expect(digests().length).toBe(2);
+  });
+  it("čekání je mezi věcmi, u kterých není co dělat, a vyšlou opravu hlásí každý den", async () => {
+    file = withWaiting(70, [fix({ duvod: "<img>" })]);
+    await handleScheduled(env, at(75));
+    expect(digests()[0].subject).toBe("ops-hub 27. 12.: kontroly bez hlášených problémů");
+    expect(digests()[0].html).toMatch(/Teď není co dělat.*Čekáme na opravu: <a [^>]*>cheerio → domutils 4\.1\.0 nebo novější<\/a> · web-a/);
+    expect(digests()[0].html).not.toContain("Vyšla oprava");
+    for (const day of [1, 2]) {
+      // Repozitář mimo registr webů by jinak nebylo kde uvidět.
+      file = withWaiting(70 + day * 1440, [fix({ repo: "<mimo>", url: "javascript:x", verze: "1.3.0", kopie: ["4.1.2"], hotovo: true })]);
+      await handleScheduled(env, at(75 + day * 1440));
+      const { subject, html } = digests()[day];
+      expect(subject).toContain("vyšla oprava");
+      expect(html).toContain("Vyšla oprava, na kterou čekáme");
+      expect(html).toContain("Nejnovější cheerio 1.3.0 přináší domutils 4.1.2. Aktualizuj cheerio");
+      expect(html).toContain("&lt;mimo&gt;");
+      expect(html).not.toContain("javascript:");
+    }
+  });
+  it("po uplynutí termínu patří čekání k posouzení, ne mezi věci bez práce", async () => {
+    file = withWaiting(70, [fix({ znovu: "2026-12-27" })]);
+    await handleScheduled(env, at(75));
+    const { subject, html } = digests()[0];
+    expect(subject).toContain("čeká na posouzení");
+    expect(html).toContain("K posouzení");
+    expect(html).toContain("Termín posouzení uplynul.");
+    expect(html).not.toContain("Teď není co dělat");
+  });
+  it("stručný e-mail nese jen počty čekajících a vyšlých oprav", async () => {
+    env.DIGEST_COMPACT = "1";
+    file = withWaiting(70, [fix(), fix({ balicek: "jina", hotovo: true })]);
+    await handleScheduled(env, at(75));
+    expect(mails[0].html).toContain("Vyšla oprava, na kterou čekáme · <b>1</b>");
+    expect(mails[0].html).toContain("Čekáme na opravu · <b>1</b>");
+    expect(mails[0].html).not.toContain("cheerio");
   });
   it("neúspěšné odeslání zopakuje v dalším běhu", async () => {
     resendStatus = 500;

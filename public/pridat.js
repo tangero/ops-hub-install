@@ -15,12 +15,14 @@ async function firstResult(id, active) {
     if (shown.find((p) => p.id === id)?.cells.web) break;
     await new Promise((done) => setTimeout(done, 2500));
   }
-  const cell = shown.find((p) => p.id === id)?.cells.web;
+  const cell = shown.find((p) => p.id === id)?.cells.web,
+    site = siteList?.items.find((s) => s.id === id);
   siteResult(
     cell
       ? name + " hlídám. První výsledek: " + STATE[cell.state] + "."
       : name + " je přidaný. Výsledek měření se ukáže do 15 minut.",
     cell?.state === "fail",
+    site ? button("Nastavit, co dalšího hlídat", () => showSiteRules(site)) : null,
   );
 }
 
@@ -96,7 +98,7 @@ async function showAddSites(first = false, /** @type {{ text: string, choice: Ma
     }),
     submit = el("button", { class: "primary" }, "Přidat");
   const typed = () => [...new Set(input.value.split(/[,;]?\s+|[,;]$/).filter(Boolean))];
-  /** @type {{ url: string, box: HTMLInputElement, note: HTMLElement, trial: boolean, touched: boolean }[]} */
+  /** @type {{ url: string, send: unknown, box: HTMLInputElement, note: HTMLElement, trial: boolean, touched: boolean }[]} */
   const rows = [];
   const choice = new Map(kept?.choice);
   input.value = kept?.text ?? "";
@@ -126,7 +128,7 @@ async function showAddSites(first = false, /** @type {{ text: string, choice: Ma
 
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const add = [...rows.filter((r) => r.box.checked).map((r) => r.url), ...typed()];
+    const add = [...rows.filter((r) => r.box.checked).map((r) => r.send), ...typed()];
     saving = true;
     recount();
     error.textContent = "";
@@ -135,7 +137,7 @@ async function showAddSites(first = false, /** @type {{ text: string, choice: Ma
       if (open()) panel.close();
       if (!ids || ids.length === 1) return await firstResult(id, active);
       siteResult(
-        "Přidané weby: " + ids.length + ". První výsledky se ukážou do 15 minut." +
+        "Přidané weby: " + ids.length + ". První výsledky se ukážou do 15 minut. Co dalšího u nich hlídat, nastavíš ve Správě webů." +
           (skipped.length ? " V hubu už byly: " + skipped.join(", ") + "." : ""),
       );
       await load();
@@ -184,7 +186,9 @@ async function showAddSites(first = false, /** @type {{ text: string, choice: Ma
   for (const item of offer.items) {
     const box = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox" })),
       note = el("span", { class: "hint" }, "zkouším…");
-    const row = { url: item.url, box, note, trial: item.trial, touched: false };
+    // Projekt a repozitář zná jen Vercel, hub je uloží rovnou k webu.
+    const { url, vercel_project, cost_repo } = item;
+    const row = { url, send: vercel_project || cost_repo ? { url, vercel_project, cost_repo } : url, box, note, trial: item.trial, touched: false };
     if (choice.has(item.url)) {
       box.checked = choice.get(item.url) === true;
       row.touched = true;
@@ -196,7 +200,7 @@ async function showAddSites(first = false, /** @type {{ text: string, choice: Ma
     };
     rows.push(row);
     found.append(
-      el("li", {}, el("label", {}, box, el("span", {}, el("strong", {}, item.name), " ", muted(FROM[item.from] + (item.trial ? " · zkušební adresa" : ""))), note)),
+      el("li", {}, el("label", {}, box, el("span", {}, el("strong", {}, item.name), " ", muted(FROM[item.from] + (item.vercel_project ? " · projekt " + item.vercel_project : "") + (item.trial ? " · zkušební adresa" : ""))), note)),
     );
   }
   recount();

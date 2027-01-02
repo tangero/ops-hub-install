@@ -92,6 +92,9 @@ async function subscribedFrom(scope: string, token: string, opened: string) {
   });
 }
 
+/** Uzávěrka minulého měsíce po produktech a projektech. */
+export type History = { days: number; items: Map<string, number>; projects: Map<string, number> };
+
 /** Oba zdroje poskytují denní náklady ve formátu FOCUS. Měsíc čteme pokaždé
  * celý, aby se uplatnila i zpětná změna ceny nebo přiřazení kreditů. */
 export async function focusCost(
@@ -100,6 +103,7 @@ export async function focusCost(
   source: Source,
   scope: string,
   previous = false,
+  history?: History,
 ): Promise<Cost | null> {
   const vercel = source === "vercel-billing";
   validity(vercel ? /^team_[A-Za-z0-9]{1,64}$/.test(scope) : /^[0-9a-f]{32}$/.test(scope));
@@ -246,20 +250,62 @@ export async function focusCost(
   const idle = vercel && m.closed - last > 1;
   const covered = idle ? m.closed : last;
   const forecast = !previous && !omitted && !fresh && (vercel || m.closed - last <= 1);
+  // Jeden den o měsíci nic neřekne. Chybějící dny okna doplní průměr minulého měsíce. Cloudflare účtuje
+  // až po vyčerpání objemu v ceně, často jen pár dnů v měsíci, proto má okno celý měsíc.
+  const span = vercel ? 7 : m.days;
+  const filled = history && covered < span ? span - covered : 0;
+  const recurring = (name: string, p: Product) => {
+    if (p.days.size !== covered) return false;
+    if (covered >= 2) return true;
+    // První den paušál pozná podle stejné denní částky v minulém měsíci.
+    const before = (history?.items.get(name) ?? 0) / (history?.days ?? 1);
+    return p.subscription > 0 && Math.abs(before - p.subscription) <= p.subscription * 0.15;
+  };
   // Služby se stejným náhradním názvem spojíme až po rozpoznání jejich vlastního paušálu.
+  const rest = m.days - covered;
   const items = new Map<string, CostPart>();
-  const projects = new Map<string, CostPart>();
-  const addPart = (into: Map<string, CostPart>, raw: string, p: Product) => {
-    const name = costName(raw, env);
-    const recurring = p.days.size === covered && covered >= 2 ? p.subscription : 0;
-    const extra = (Math.max(0, p.variable + recurring) * (m.days - covered)) / covered;
+  const fixed = new Set<string>();
+  // Letošní tempo patří projektům, které produkt používají. Doplněk z minulého měsíce produkt u projektu nezná.
+  const pace = new Map<string, { usage: number; positive: number }>();
+  let past = 0;
+  const addPart = (into: Map<string, CostPart>, name: string, amount: number, extra: number) => {
     const item = into.get(name) ?? { name, amount: 0, projected: forecast ? 0 : null };
-    item.amount += p.sum;
-    if (item.projected != null) item.projected += p.sum + extra;
+    item.amount += amount;
+    if (item.projected != null) item.projected += amount + extra;
     into.set(name, item);
   };
-  for (const [raw, p] of products) addPart(items, raw, p);
-  for (const [raw, own] of perProject) for (const p of own.values()) addPart(projects, raw, p);
+  const seen = new Set<string>();
+  for (const [raw, p] of products) {
+    const name = costName(raw, env);
+    const flat = recurring(name, p);
+    if (flat) fixed.add(raw);
+    // Nákup, který není paušál, se neopakuje ani podle minulého měsíce. Sloučený název srovnáme jen jednou.
+    const before = flat || p.subscription || seen.has(name) ? 0 : (history?.items.get(name) ?? 0) / (history?.days ?? 1);
+    seen.add(name);
+    const usage = (Math.max(0, p.variable) * rest) / (covered + filled);
+    const added = (Math.max(0, before) * filled * rest) / (covered + filled);
+    past += added;
+    pace.set(raw, { usage, positive: 0 });
+    addPart(items, name, p.sum, usage + added + (flat ? (p.subscription * rest) / covered : 0));
+  }
+  for (const own of perProject.values()) for (const [product, p] of own) pace.get(product)!.positive += Math.max(0, p.variable);
+  const projects = new Map<string, CostPart>();
+  const old = new Map(history?.projects);
+  for (const [raw, own] of perProject) {
+    const name = costName(raw, env);
+    for (const [product, p] of own) {
+      const { usage, positive } = pace.get(product)!;
+      const flat = fixed.has(product);
+      addPart(projects, name, p.sum, (positive ? (Math.max(0, p.variable) / positive) * usage : 0) + (flat ? (p.subscription * rest) / covered : 0));
+      // Paušál se prodlužuje sám, do podílu na spotřebě minulého měsíce nepatří.
+      if (flat) old.set(name, (old.get(name) ?? 0) - (history?.items.get(costName(product, env)) ?? 0));
+    }
+  }
+  // Doplněk se dělí podle minulé útraty. Dostane ho i projekt, který zatím kryjí kredity a ve výpisu chybí.
+  if (!old.size) for (const [name, p] of projects) old.set(name, p.amount);
+  const weights = [...old].filter(([name, n]) => n >= 0.005 && (name !== SHARED || projects.has(name)));
+  const weight = weights.reduce((s, [, n]) => s + n, 0);
+  if (past && weight) for (const [name, n] of weights) addPart(projects, name, 0, (n / weight) * past);
   const sum = total([...items.values()], dates[last - 1].slice(0, 10));
   const basis = vercel
     ? "Vercel po kreditech za uzavřené dny v Los Angeles."
@@ -270,10 +316,14 @@ export async function focusCost(
     : previous
       ? `Výpis za uzavřený měsíc. Poslední položka je z ${sum.detail.asOf}.`
       : vercel
-        ? "Odhad prodlužuje tempo spotřeby a denně vykázaných paušálů. Jednorázové nákupy počítá jednou."
+        ? "Odhad prodlužuje tempo spotřeby a denně vykázaných paušálů. " +
+          (filled ? "Než uplyne prvních sedm dnů, chybějící dny doplňuje průměr minulého měsíce. " : "") +
+          "Jednorázové nákupy počítá jednou."
         : fresh
           ? `Předplatné začalo ${opened.slice(0, 10)}, odhad bude od příštího měsíce.`
-          : "Odhad vychází z průměru za den.";
+          : filled
+            ? "Odhad vychází z průměru za den, chybějící dny měsíce doplňuje průměr minulého měsíce. Spotřeba v ceně tarifu se totiž vyčerpá až v jeho průběhu."
+            : "Odhad vychází z průměru za den.";
   return {
     period: m.period,
     through: m.through,

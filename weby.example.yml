@@ -12,6 +12,7 @@ weby:
     # expected_text: Vítejte v obchodě           # text, který na stránce nesmí chybět
     # slow_seconds: 3                            # delší odpověď je pomalá, 1 až 9, jinak 5
     # repo: muj-obchod                           # repozitář na GitHubu, pro hlídání zranitelností
+    # vercel_project: muj-obchod                 # projekt na Vercelu, pro přiřazení nákladů
     # gsc_property: sc-domain:example.com        # přesně jako v Search Console
     # ga4_property: 123456789                    # číslo property v Google Analytics, ne G-…
     # matomo_site_id: 7                          # nebo číslo webu v Matomu, ne obojí

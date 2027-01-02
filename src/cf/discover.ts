@@ -16,7 +16,7 @@ const PROBE_MS = 15_000;
 type Zone = { id: string; name: string; status?: string; account?: { id?: string } };
 type Page = { name: string; subdomain?: string; domains?: string[] };
 type WorkerDomain = { hostname: string; service?: string; enabled?: boolean };
-export type Found = { url: string; name: string; from: "Workers" | "Pages" | "Vercel" | "doména"; trial: boolean };
+export type Found = { url: string; name: string; from: "Workers" | "Pages" | "Vercel" | "doména"; trial: boolean; vercel_project?: string; cost_repo?: string };
 
 const TRIAL = /(?:^|[.-])(?:test|testing|dev|devel|staging|stage|preview|beta|demo|sandbox)\d*(?=[.-]|$)/;
 const TRIAL_DOMAIN = /-(?:test|staging|stage|preview|beta|demo|sandbox)\d*$/;
@@ -41,7 +41,7 @@ function vercelReason(e: unknown) {
     : `Vercel odpověděl chybou HTTP ${e.status}. Zkus to za chvíli.`;
 }
 
-type Add = (host: unknown, from: Found["from"]) => void;
+type Add = (host: unknown, from: Found["from"], details?: Pick<Found, "vercel_project" | "cost_repo">) => void;
 
 /** Vrátí chybu, jen když se z Cloudflare nedá načíst vůbec nic. */
 async function fromCloudflare(env: Env, key: string, add: Add, problems: string[]): Promise<{ error?: string; domains?: () => void }> {
@@ -99,14 +99,14 @@ export async function findSites(env: Env, ownHost: string, checkOnly = false) {
   // Neúplná nabídka je lepší než žádná, chybějící část ale musí být vidět.
   const problems: string[] = [];
   const found = new Map<string, Found>();
-  const add: Add = (host, from) => {
+  const add: Add = (host, from, details) => {
     const made = siteFromInput(host);
     if ("error" in made || made.site.name === ownHost) return;
     const { name, url } = made.site;
     const same = found.get(address(url));
     // Z dvojice s www a bez www stačí jedna, přesměrování mezi nimi měření zvládne.
     if (same && (from === "doména" || !same.name.startsWith("www.") || name.startsWith("www."))) return;
-    found.set(address(url), { url: url!, name, from, trial: isTrial(name) });
+    found.set(address(url), { url: url!, name, from, trial: isTrial(name), ...details });
   };
   const cf = key ? await fromCloudflare(env, key, add, problems) : {};
   if (cf.error && !vercel) return { error: cf.error, missing };
@@ -114,7 +114,8 @@ export async function findSites(env: Env, ownHost: string, checkOnly = false) {
   if (vercel) {
     try {
       const read = await vercelHosts(env);
-      for (const host of read.hosts) add(host, "Vercel");
+      for (const { host, project, repo } of read.hosts)
+        add(host, "Vercel", { ...(project && { vercel_project: project }), ...(repo && { cost_repo: repo }) });
       if (!read.complete) problems.push("Na Vercelu máš víc než 300 projektů, další jsem nenačetl. Chybějící adresy vlož ručně.");
     } catch (e) {
       const why = `Projekty z Vercelu se nepodařilo načíst. ${vercelReason(e)}`;
@@ -136,6 +137,18 @@ export async function findSites(env: Env, ownHost: string, checkOnly = false) {
     .sort((a, b) => a.domain.localeCompare(b.domain) || a.host.length - b.host.length || a.host.localeCompare(b.host))
     .map(({ item }) => item);
   return { items, hidden, problems, missing };
+}
+
+const HEALTH_PATHS = ["health", "api/health", "healthz"];
+/** Zkusí obvyklé adresy kontroly zdraví. Uzná jen JSON se známým stavem, stránka webu by jinak prošla pod každou adresou. */
+export async function findHealth(input: unknown): Promise<{ health_url: string | null; tried: string[] } | { error: string }> {
+  const made = siteFromInput(input);
+  if ("error" in made) return { error: made.error };
+  const base = made.site.url!.replace(/\/*$/, "/");
+  const tried = HEALTH_PATHS.map((path) => base + path);
+  const checks = await Promise.all(tried.map((url) => measureAddress(url, true)));
+  const at = checks.findIndex((r) => r.recognized);
+  return { health_url: at < 0 ? null : tried[at], tried };
 }
 
 /** Vyzkouší, co z nabídky odpovídá. Výsledek se neukládá. */
